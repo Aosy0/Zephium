@@ -99,6 +99,9 @@
   Pinned tabs are separated by a rule rather than a heading: the rule says
   "these stay" without spending a row on a word, and the rows themselves carry
   the difference by having no close control.
+
+  The scroller opts out of the sidebar's deep drag region: a press on the
+  scrollbar belongs to the scrollbar, not to a window drag.
 -->
 <!-- Opening a tab never scrolls away with the tabs it adds to. -->
 {#if spaced}<SpaceBar {extras} onOpenChange={(open) => (spacePanelOpen = open)} />{:else}<div
@@ -128,6 +131,7 @@
       use:rememberScroll={`${tabs.profile()?.id}/${tabs.activeSpaceId()}/tabs`}
       class="tab-scroller scroll-edges"
       class:scrolls-visible={preferences.value("tabs.scrollbar") === "true"}
+      data-tauri-drag-region="false"
       data-glide-scroller
       {...backgroundClick}
     >

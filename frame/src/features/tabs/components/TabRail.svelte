@@ -163,6 +163,7 @@
       use:rememberScroll={`${tabs.profile()?.id}/${tabs.activeSpaceId()}/rail`}
       class="rail-scroller scroll-edges"
       class:scrolls-visible={preferences.value("tabs.scrollbar") === "true"}
+      data-tauri-drag-region="false"
       data-under-panel
       data-glide-scroller
       {...backgroundClick}
