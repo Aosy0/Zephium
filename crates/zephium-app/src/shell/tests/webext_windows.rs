@@ -17,26 +17,29 @@ fn load(seed: u128) -> WebExtensionLoad {
 
 #[test]
 fn capacity_admission_is_stable_and_retries_after_disable_or_remove() {
+    let capacity = zephium_core::extensions::WINDOWS_RUNNING_EXTENSIONS;
     for remove in [false, true] {
         let (mut shell, engine, screen) = setup();
         shell.handle(Command::Bootstrap);
         let profile = shell.profile_of_item(active_id(&screen)).unwrap();
-        let loads: Vec<_> = (1..=9).rev().map(load).collect();
+        let loads: Vec<_> = (1..=capacity as u128 + 1).rev().map(load).collect();
         shell.set_web_extensions(profile, loads.clone());
         let calls: Vec<_> = engine
             .calls()
             .into_iter()
             .filter(|c| c.starts_with("extension-load"))
             .collect();
-        assert_eq!(calls.len(), 8);
+        assert_eq!(calls.len(), capacity);
         for (index, call) in calls.iter().enumerate() {
             assert!(call.ends_with(&ExtensionInstallId::from(index as u128 + 1).to_string()));
         }
         assert!(shell
             .web_extension_status(profile)
             .iter()
-            .any(|(id, status)| *id == ExtensionInstallId::from(9)
-                && matches!(status, super::super::webext::WebExtensionStatus::Failed(_))));
+            .any(
+                |(id, status)| *id == ExtensionInstallId::from(capacity as u128 + 1)
+                    && matches!(status, super::super::webext::WebExtensionStatus::Failed(_))
+            ));
         if remove {
             shell.remove_web_extension(profile, load(1));
         } else {
@@ -53,11 +56,11 @@ fn capacity_admission_is_stable_and_retries_after_disable_or_remove() {
             .into_iter()
             .filter(|c| c.starts_with("extension-load"))
             .collect();
-        assert_eq!(calls.len(), 9);
+        assert_eq!(calls.len(), capacity + 1);
         assert!(calls
             .last()
             .unwrap()
-            .ends_with(&ExtensionInstallId::from(9).to_string()));
+            .ends_with(&ExtensionInstallId::from(capacity as u128 + 1).to_string()));
     }
 }
 
@@ -155,11 +158,12 @@ fn extension_options_wait_for_browser_return_and_work_from_a_fresh_tab() {
 
 #[test]
 fn replacing_at_capacity_keeps_its_slot_and_does_not_admit_the_waiter() {
+    let capacity = zephium_core::extensions::WINDOWS_RUNNING_EXTENSIONS;
     let (mut shell, engine, screen) = setup();
     shell.handle(Command::Bootstrap);
     let profile = shell.profile_of_item(active_id(&screen)).unwrap();
-    shell.set_web_extensions(profile, (1..=9).map(load).collect());
-    let mut updated: Vec<_> = (1..=9).map(load).collect();
+    shell.set_web_extensions(profile, (1..=capacity as u128 + 1).map(load).collect());
+    let mut updated: Vec<_> = (1..=capacity as u128 + 1).map(load).collect();
     updated[0].root = "/updated/1".into();
     shell.set_web_extensions(profile, updated);
     let calls: Vec<_> = engine
@@ -167,7 +171,7 @@ fn replacing_at_capacity_keeps_its_slot_and_does_not_admit_the_waiter() {
         .into_iter()
         .filter(|c| c.starts_with("extension-load"))
         .collect();
-    assert_eq!(calls.len(), 9);
+    assert_eq!(calls.len(), capacity + 1);
     assert!(calls
         .last()
         .unwrap()
@@ -176,7 +180,7 @@ fn replacing_at_capacity_keeps_its_slot_and_does_not_admit_the_waiter() {
         shell
             .web_extension_status(profile)
             .into_iter()
-            .find(|(id, _)| *id == ExtensionInstallId::from(9))
+            .find(|(id, _)| *id == ExtensionInstallId::from(capacity as u128 + 1))
             .map(|(_, status)| status),
         Some(super::super::webext::WebExtensionStatus::Failed(_))
     ));
@@ -190,9 +194,9 @@ fn replacing_at_capacity_keeps_its_slot_and_does_not_admit_the_waiter() {
         .into_iter()
         .filter(|c| c.starts_with("extension-load"))
         .collect();
-    assert_eq!(calls.len(), 10);
+    assert_eq!(calls.len(), capacity + 2);
     assert!(calls
         .last()
         .unwrap()
-        .ends_with(&ExtensionInstallId::from(9).to_string()));
+        .ends_with(&ExtensionInstallId::from(capacity as u128 + 1).to_string()));
 }

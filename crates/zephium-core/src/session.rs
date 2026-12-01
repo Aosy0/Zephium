@@ -18,7 +18,7 @@ use crate::split::Pane;
 
 pub const MAX_SESSION_PROFILES: usize = 64;
 pub const MAX_SESSION_SPACES: usize = 512;
-pub const MAX_SESSION_ITEMS: usize = 1024;
+pub const MAX_SESSION_ITEMS: usize = 16_384;
 pub const MAX_RECENTLY_CLOSED_TABS: usize = 32;
 pub const MAX_SESSION_NAME_CHARS: usize = 256;
 pub const MAX_ITEM_TREE_DEPTH: usize = 64;

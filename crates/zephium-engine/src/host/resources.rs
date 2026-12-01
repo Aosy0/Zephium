@@ -10,15 +10,20 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+/// Every running Windows extension keeps one observer page, plus one slot for
+/// a foreground popup. The pool never borrows another class's capacity.
+#[cfg(target_os = "windows")]
+const MAX_EXTENSION_RESOURCES: usize = zephium_core::extensions::WINDOWS_RUNNING_EXTENSIONS + 1;
+#[cfg(not(target_os = "windows"))]
+const MAX_EXTENSION_RESOURCES: usize = 0;
+
 /// The process-wide hard ceiling for native webview-like resources: the sum
 /// of every class budget, so no feature can silently consume tab or teardown
 /// capacity.
 #[cfg(feature = "agentic-browser")]
-pub(super) const MAX_NATIVE_VIEW_RESOURCES: usize =
-    83 + if cfg!(target_os = "windows") { 9 } else { 0 };
+pub(super) const MAX_NATIVE_VIEW_RESOURCES: usize = 83 + MAX_EXTENSION_RESOURCES;
 #[cfg(not(feature = "agentic-browser"))]
-pub(super) const MAX_NATIVE_VIEW_RESOURCES: usize =
-    75 + if cfg!(target_os = "windows") { 9 } else { 0 };
+pub(super) const MAX_NATIVE_VIEW_RESOURCES: usize = 75 + MAX_EXTENSION_RESOURCES;
 pub(super) const MAX_NATIVE_TEARDOWN_DEBTS: usize = 8;
 #[cfg(feature = "agentic-browser")]
 pub(super) const MAX_AGENT_CONTEXT_RESOURCES: usize = 8;
@@ -75,10 +80,10 @@ impl NativeResourceClass {
             Self::TeardownDebt => MAX_NATIVE_TEARDOWN_DEBTS,
             #[cfg(feature = "agentic-browser")]
             Self::AgentContext => MAX_AGENT_CONTEXT_RESOURCES,
-            // Eight observer pages and one foreground popup. This pool never
+            // Every running observer page plus one foreground popup. This pool never
             // borrows tab, Work, warm-spare, or cleanup-debt capacity.
             #[cfg(target_os = "windows")]
-            Self::Extension => 9,
+            Self::Extension => MAX_EXTENSION_RESOURCES,
             Self::TransientConstruction => 2,
         }
     }

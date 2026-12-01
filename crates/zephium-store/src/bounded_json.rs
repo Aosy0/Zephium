@@ -21,19 +21,26 @@ use zephium_core::split::{Axis, Pane};
 pub(crate) const MAX_RAW_STRING_BYTES: usize = 16 * 1024;
 const MAX_SCALAR_TOKEN_BYTES: usize = 256;
 const MAX_STRUCTURAL_TOKENS: usize = 100_000;
+/// A maximum session is mostly punctuation: each tab spends roughly 27 tokens
+/// on braces, colons and commas, so session ingress follows its item bound.
+const MAX_SESSION_STRUCTURAL_TOKENS: usize = 64 * MAX_SESSION_ITEMS;
 const MAX_JSON_DEPTH: usize = MAX_SPLIT_DEPTH * 2 + 16;
 
 /// Performs a conservative JSON lexical pass without decoding or allocating
 /// strings. Typed deserialization remains authoritative for syntax; this pass
 /// exists to establish allocation bounds before it runs.
 pub(crate) fn preflight(input: &str) -> Result<PreflightedJson<'_>, &'static str> {
-    preflight_with_string_limit(input, MAX_RAW_STRING_BYTES)
+    preflight_with_string_limit(input, MAX_RAW_STRING_BYTES, MAX_STRUCTURAL_TOKENS)
 }
 
 /// Session tabs preserve every URL admitted by the browser. Their complete
 /// snapshot cap and typed collection/string checks remain independently enforced.
 pub(crate) fn preflight_session(input: &str) -> Result<PreflightedJson<'_>, &'static str> {
-    preflight_with_string_limit(input, 2 * zephium_core::navigation::MAX_URL_BYTES)
+    preflight_with_string_limit(
+        input,
+        2 * zephium_core::navigation::MAX_URL_BYTES,
+        MAX_SESSION_STRUCTURAL_TOKENS,
+    )
 }
 
 /// Work execution rows are independently capped at 512 KiB before this pass.
@@ -43,12 +50,14 @@ pub(crate) fn preflight_work_execution(input: &str) -> Result<PreflightedJson<'_
     preflight_with_string_limit(
         input,
         2 * zephium_core::work::artifact::MAX_ARTIFACT_TEXT_BYTES,
+        MAX_STRUCTURAL_TOKENS,
     )
 }
 
 fn preflight_with_string_limit(
     input: &str,
     max_string_bytes: usize,
+    max_structural_tokens: usize,
 ) -> Result<PreflightedJson<'_>, &'static str> {
     let bytes = input.as_bytes();
     let mut stack = [0_u8; MAX_JSON_DEPTH];
@@ -92,7 +101,7 @@ fn preflight_with_string_limit(
             }
             open @ (b'{' | b'[') => {
                 structural = structural.saturating_add(1);
-                if structural > MAX_STRUCTURAL_TOKENS || depth == MAX_JSON_DEPTH {
+                if structural > max_structural_tokens || depth == MAX_JSON_DEPTH {
                     return Err("JSON structure exceeds allocation limit");
                 }
                 stack[depth] = open;
@@ -101,7 +110,7 @@ fn preflight_with_string_limit(
             }
             close @ (b'}' | b']') => {
                 structural = structural.saturating_add(1);
-                if structural > MAX_STRUCTURAL_TOKENS || depth == 0 {
+                if structural > max_structural_tokens || depth == 0 {
                     return Err("invalid or excessive JSON structure");
                 }
                 depth -= 1;
@@ -113,7 +122,7 @@ fn preflight_with_string_limit(
             }
             b',' | b':' => {
                 structural = structural.saturating_add(1);
-                if structural > MAX_STRUCTURAL_TOKENS {
+                if structural > max_structural_tokens {
                     return Err("JSON structure exceeds allocation limit");
                 }
                 index += 1;

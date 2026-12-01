@@ -90,9 +90,16 @@ use filesystem::{
 /// 2 gave every space its own Essentials. A session saved as 1 holds one set
 /// per profile; reading it copies that set into each of the profile's spaces.
 const SESSION_SCHEMA_VERSION: i64 = 2;
-pub(crate) const MAX_SESSION_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) const MAX_URL_BYTES: usize = 8 * 1024;
 pub(crate) const MAX_TITLE_BYTES: usize = zephium_core::item::MAX_PAGE_TITLE_CHARS * 4;
+/// JSON-encoded worst case for one session item: its URL, a title whose every
+/// character needs a six-byte escape, and room for the fixed keys and numbers.
+const MAX_SESSION_ITEM_BYTES: usize =
+    MAX_URL_BYTES + zephium_core::item::MAX_PAGE_TITLE_CHARS * 6 + 1024;
+/// A valid session must stay persistable, so the snapshot bound follows the
+/// item ceiling instead of a fixed 16 MiB.
+pub(crate) const MAX_SESSION_SNAPSHOT_BYTES: usize =
+    zephium_core::session::MAX_SESSION_ITEMS * MAX_SESSION_ITEM_BYTES + 1024 * 1024;
 pub(crate) const MAX_NAME_BYTES: usize = MAX_SESSION_NAME_CHARS * 4;
 
 pub struct Hub {
