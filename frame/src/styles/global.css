@@ -153,6 +153,10 @@ textarea:focus-visible {
  * bolted to the edge. It is invisible until the pointer is in the region,
  * which is what the platform's own overlay bars do — and unlike them it
  * cannot land on top of the content, because the gutter was always there.
+ *
+ * Under the pointer the capsule thickens to 8px and brightens, so the bar
+ * answers the hand before the press: the 4px sliver still looks like a hint,
+ * but the grab target is a bar you can see and aim at.
  */
 *::-webkit-scrollbar {
   width: 0;
@@ -194,6 +198,7 @@ textarea:focus-visible {
 
 .scrolls::-webkit-scrollbar-thumb:hover,
 .scrolls-visible::-webkit-scrollbar-thumb:hover {
+  border-width: 2px;
   background-color: var(--scroll-thumb-hover);
 }
 
