@@ -63,6 +63,8 @@ pub const KEYS: &[&str] = &[
     "tabs.archive",
     "tabs.external-position",
     "tabs.close-button",
+    "tabs.scrollbar",
+    "tabs.auto-scroll",
     "ui.theme-contrast",
     "notes.enabled",
     "tasks.enabled",
@@ -341,6 +343,8 @@ pub fn value_allowed(key: &str, value: &str) -> bool {
         | "search.history"
         | "tabs.switch-to-open"
         | "tabs.automatic-pip"
+        | "tabs.scrollbar"
+        | "tabs.auto-scroll"
         | "time.track"
         | "performance.sleep"
         | "updates.auto-check"
@@ -519,7 +523,13 @@ mod tests {
         assert!(value_allowed("ui.text-size", "large"));
         assert!(value_allowed("ui.tab-layout", "horizontal"));
         assert!(value_allowed("onboarding", "done"));
-        for key in ["ai.enabled", "work.enabled", "work.screenshots"] {
+        for key in [
+            "ai.enabled",
+            "work.enabled",
+            "work.screenshots",
+            "tabs.scrollbar",
+            "tabs.auto-scroll",
+        ] {
             assert!(KEYS.contains(&key));
             assert!(value_allowed(key, "true"));
             assert!(value_allowed(key, "false"));

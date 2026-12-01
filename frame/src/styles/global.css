@@ -159,17 +159,21 @@ textarea:focus-visible {
   height: 0;
 }
 
-.scrolls::-webkit-scrollbar {
+.scrolls::-webkit-scrollbar,
+.scrolls-visible::-webkit-scrollbar {
   width: 12px;
   height: 12px;
 }
 
 .scrolls::-webkit-scrollbar-track,
-.scrolls::-webkit-scrollbar-corner {
+.scrolls::-webkit-scrollbar-corner,
+.scrolls-visible::-webkit-scrollbar-track,
+.scrolls-visible::-webkit-scrollbar-corner {
   background: transparent;
 }
 
-.scrolls::-webkit-scrollbar-thumb {
+.scrolls::-webkit-scrollbar-thumb,
+.scrolls-visible::-webkit-scrollbar-thumb {
   border: 4px solid transparent;
   border-radius: var(--radius-capsule);
   background-color: transparent;
@@ -182,7 +186,14 @@ textarea:focus-visible {
   background-color: var(--scroll-thumb);
 }
 
-.scrolls::-webkit-scrollbar-thumb:hover {
+/* The tab bar's own bar stays in sight: its thumb is the only clue that a
+   long list continues past the edge, and the person asked to see it. */
+.scrolls-visible::-webkit-scrollbar-thumb {
+  background-color: var(--scroll-thumb);
+}
+
+.scrolls::-webkit-scrollbar-thumb:hover,
+.scrolls-visible::-webkit-scrollbar-thumb:hover {
   background-color: var(--scroll-thumb-hover);
 }
 

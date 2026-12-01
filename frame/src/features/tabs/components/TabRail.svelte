@@ -2,10 +2,12 @@
   import { rememberScroll } from "$shared/ui/scroll-memory";
   import type { TabView } from "$shared/ipc/bindings";
   import { tabs } from "$domain/tabs";
+  import { preferences } from "$domain/preferences";
   import FavIcon from "$shared/ui/FavIcon";
   import { favicons } from "$domain/favicons";
   import { Add01Icon, Cancel01Icon, GridViewIcon } from "@hugeicons/core-free-icons";
   import { tabFallbackIcon } from "../lib/tab-icon";
+  import { revealTab } from "../lib/reveal-tab";
   import Icon from "$shared/ui/Icon";
   import * as m from "$shared/i18n/messages";
   import { untrack } from "svelte";
@@ -103,6 +105,16 @@
       shownSpace = next;
     });
   });
+  // The rail is the tab bar in its compact shape, so it follows the same rule.
+  let shownActive: string | null = null;
+  $effect(() => {
+    const id = tabs.activeId();
+    const follow = preferences.value("tabs.auto-scroll") === "true";
+    untrack(() => {
+      if (follow && id !== null && id !== shownActive) revealTab(scroller, id);
+      shownActive = id;
+    });
+  });
   // Making or editing a space from a menu opens the column in place for it.
   $effect(() => {
     const command = ui.uiCommand();
@@ -150,6 +162,7 @@
       data-sheet="current"
       use:rememberScroll={`${tabs.profile()?.id}/${tabs.activeSpaceId()}/rail`}
       class="rail-scroller scroll-edges"
+      class:scrolls-visible={preferences.value("tabs.scrollbar") === "true"}
       data-under-panel
       data-glide-scroller
       {...backgroundClick}

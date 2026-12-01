@@ -23,3 +23,9 @@
 <SettingsGroup title={m.tabs_group_archive()}
   ><PreferenceSelect id="tabs.archive" preference="tabs.archive" /></SettingsGroup
 >
+<SettingsGroup title={m.tabs_group_scrolling()}
+  ><PreferenceSwitch id="tabs.scrollbar" preference="tabs.scrollbar" /><PreferenceSwitch
+    id="tabs.auto-scroll"
+    preference="tabs.auto-scroll"
+  /></SettingsGroup
+>

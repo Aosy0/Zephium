@@ -349,6 +349,18 @@ export const fields = {
       { value: "7d", label: m.pref_tabs_archive_option_3 },
     ],
   },
+  "tabs.scrollbar": {
+    section: "tabs",
+    label: m.pref_tabs_scrollbar,
+    description: m.pref_tabs_scrollbar_help,
+    initial: true,
+  },
+  "tabs.auto-scroll": {
+    section: "tabs",
+    label: m.pref_tabs_auto_scroll,
+    description: m.pref_tabs_auto_scroll_help,
+    initial: true,
+  },
   "search.provider": {
     section: "search",
     label: m.pref_search_provider,

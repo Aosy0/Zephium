@@ -3,11 +3,13 @@
   import { rememberScroll } from "$shared/ui/scroll-memory";
   import { Add01Icon } from "@hugeicons/core-free-icons";
   import { tabs } from "$domain/tabs";
+  import { preferences } from "$domain/preferences";
   import Icon from "$shared/ui/Icon";
   import type { SidebarEntry } from "../lib/sidebar-model";
   import TabList from "./TabList.svelte";
   import TabSelectionBar from "./TabSelectionBar.svelte";
   import { TabSelection } from "../lib/tab-selection.svelte";
+  import { revealTab } from "../lib/reveal-tab";
   import SpaceBar from "./SpaceBar.svelte";
   import SpacePeek from "./SpacePeek.svelte";
   import { remember } from "../lib/space-memory";
@@ -46,6 +48,7 @@
   const order = $derived(tabs.spaces().map((space) => space.id));
   let stage = $state<HTMLElement>();
   let sheet = $state<HTMLElement>();
+  let scroller = $state<HTMLElement>();
   // The neighbours are drawn only while a swipe has them in view.
   let peeking = $state(false);
   const at = $derived(order.indexOf(tabs.activeSpaceId() ?? ""));
@@ -75,6 +78,16 @@
       if (shownSpace !== null && next !== shownSpace && from !== -1 && to !== -1)
         arrive(stage, to > from ? 1 : -1);
       shownSpace = next;
+    });
+  });
+  // Opening or closing a tab never leaves the active one out of view.
+  let shownActive: string | null = null;
+  $effect(() => {
+    const id = tabs.activeId();
+    const follow = preferences.value("tabs.auto-scroll") === "true";
+    untrack(() => {
+      if (follow && id !== null && id !== shownActive) revealTab(scroller, id);
+      shownActive = id;
     });
   });
 </script>
@@ -108,11 +121,13 @@
   <div bind:this={sheet} class="space-sheet">
     {#if peeking && before}<SpacePeek space={before} side="prev" />{/if}
     <div
+      bind:this={scroller}
       data-sheet="current"
       data-tabs-drop
       data-under-panel
       use:rememberScroll={`${tabs.profile()?.id}/${tabs.activeSpaceId()}/tabs`}
       class="tab-scroller scroll-edges"
+      class:scrolls-visible={preferences.value("tabs.scrollbar") === "true"}
       data-glide-scroller
       {...backgroundClick}
     >
