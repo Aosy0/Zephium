@@ -18,6 +18,7 @@
   import AudioControl from "$shared/ui/AudioControl";
   import CaptureControl from "$shared/ui/CaptureControl";
   import SpacePeek from "./SpacePeek.svelte";
+  import TabScrollbar from "./TabScrollbar.svelte";
   import RailSpaces from "./RailSpaces.svelte";
   import { uiCommands as ui } from "$domain/ui-commands";
   import { remember } from "../lib/space-memory";
@@ -72,6 +73,7 @@
   });
   const motion = new ListMotion({ enter: () => "rise" });
   const backgroundClick = openOnBackgroundMiddleClick(tabs.open);
+  const barShown = $derived(preferences.value("tabs.scrollbar") === "true");
 
   const space = $derived(tabs.profile()?.kind === "incognito" ? undefined : tabs.activeSpace());
   const order = $derived(tabs.spaces().map((entry) => entry.id));
@@ -157,107 +159,111 @@
 >
   <div bind:this={sheet} class="rail-sheet">
     {#if peeking && before}<SpacePeek space={before} side="prev" rail />{/if}
-    <div
-      bind:this={scroller}
-      data-sheet="current"
-      use:rememberScroll={`${tabs.profile()?.id}/${tabs.activeSpaceId()}/rail`}
-      class="rail-scroller scroll-edges"
-      class:scrolls-visible={preferences.value("tabs.scrollbar") === "true"}
-      data-tauri-drag-region="false"
-      data-under-panel
-      data-glide-scroller
-      {...backgroundClick}
-    >
-      <ul
-        bind:this={list}
-        class="rail-list"
-        data-tabs-drop
-        data-tab-list-background
-        role="list"
-        aria-label={m.open_tabs()}
+    <div class="rail-scroll-shell">
+      <div
+        bind:this={scroller}
+        data-sheet="current"
+        use:rememberScroll={`${tabs.profile()?.id}/${tabs.activeSpaceId()}/rail`}
+        class="rail-scroller scroll-edges"
+        class:scrolls-mark={barShown}
+        class:scroll-gutter={barShown}
+        data-tauri-drag-region="false"
+        data-under-panel
+        data-glide-scroller
+        {...backgroundClick}
       >
-        {#each entries as tab, index (tab.id)}
-          {@const active = tab.id === tabs.activeId()}
-          <li
-            data-cascade
-            style:--cascade={index + 1}
-            data-motion-key={`tab:${tab.id}`}
-            data-zephium-tab-id={tab.id}
-            data-zephium-tab-url={tab.url ?? ""}
-            data-zephium-projection-revision={tab.projection_revision}
-            data-audio-host
-          >
-            <button
-              type="button"
-              class="rail-item"
-              data-plate
-              title={tab.title || m.untitled_tab()}
-              aria-current={active ? "page" : undefined}
-              aria-label={tab.title || m.untitled_tab()}
-              oncontextmenu={(event) => handleContextMenu(event, tab)}
-              onpointerdown={(event) => drag.down(event, tab.id)}
-              onpointermove={(event) => drag.move(event)}
-              onpointerup={(event) => drag.up(event)}
-              onpointercancel={(event) => drag.cancel(event)}
-              onclick={() => !drag.swallowClick() && onSelect(tab.id)}
-              {...closable.has(tab.id) ? closeOnMiddleClick(() => tabs.close(tab.id)) : {}}
+        <ul
+          bind:this={list}
+          class="rail-list"
+          data-tabs-drop
+          data-tab-list-background
+          role="list"
+          aria-label={m.open_tabs()}
+        >
+          {#each entries as tab, index (tab.id)}
+            {@const active = tab.id === tabs.activeId()}
+            <li
+              data-cascade
+              style:--cascade={index + 1}
+              data-motion-key={`tab:${tab.id}`}
+              data-zephium-tab-id={tab.id}
+              data-zephium-tab-url={tab.url ?? ""}
+              data-zephium-projection-revision={tab.projection_revision}
+              data-audio-host
             >
-              <FavIcon
-                image={favicons.image(tab.icon)}
-                tone={favicons.tone(tab.icon)}
-                loading={tab.loading}
-                lit={active}
-                size={16}
-                fallback={tabFallbackIcon(tab.content)}
-                notched={!!tab.audio}
-              />
-              <span data-zephium-tab-label class="sr-only">{tab.title}</span>
-            </button>
-            {#if tab.capture}<span class="rail-capture"
-                ><CaptureControl
-                  badge
-                  site={tab.url ?? tab.title}
-                  capture={tab.capture}
-                  onOpen={(x, y) => tabs.openMediaMenu(tab.id, x, y)}
-                /></span
-              >{/if}
-            {#if tab.audio}<AudioControl
-                audio={tab.audio}
-                size={16}
-                onToggle={(muted) => void tabs.setMuted(tab.id, muted)}
-              />{/if}
-            <!-- A rail has no row to put a close control in, so it rides the
-             mark's corner, the way a notification's does. -->
-            {#if !tabs.loneNewTab(tab.id)}<button
+              <button
                 type="button"
-                class="rail-close"
-                title={m.close_tab()}
-                aria-label={m.close_named_tab({ title: tab.title || m.untitled_tab() })}
-                onclick={() => tabs.close(tab.id)}
-                ><Icon icon={Cancel01Icon} size={8} strokeWidth={2.4} /></button
-              >{/if}
+                class="rail-item"
+                data-plate
+                title={tab.title || m.untitled_tab()}
+                aria-current={active ? "page" : undefined}
+                aria-label={tab.title || m.untitled_tab()}
+                oncontextmenu={(event) => handleContextMenu(event, tab)}
+                onpointerdown={(event) => drag.down(event, tab.id)}
+                onpointermove={(event) => drag.move(event)}
+                onpointerup={(event) => drag.up(event)}
+                onpointercancel={(event) => drag.cancel(event)}
+                onclick={() => !drag.swallowClick() && onSelect(tab.id)}
+                {...closable.has(tab.id) ? closeOnMiddleClick(() => tabs.close(tab.id)) : {}}
+              >
+                <FavIcon
+                  image={favicons.image(tab.icon)}
+                  tone={favicons.tone(tab.icon)}
+                  loading={tab.loading}
+                  lit={active}
+                  size={16}
+                  fallback={tabFallbackIcon(tab.content)}
+                  notched={!!tab.audio}
+                />
+                <span data-zephium-tab-label class="sr-only">{tab.title}</span>
+              </button>
+              {#if tab.capture}<span class="rail-capture"
+                  ><CaptureControl
+                    badge
+                    site={tab.url ?? tab.title}
+                    capture={tab.capture}
+                    onOpen={(x, y) => tabs.openMediaMenu(tab.id, x, y)}
+                  /></span
+                >{/if}
+              {#if tab.audio}<AudioControl
+                  audio={tab.audio}
+                  size={16}
+                  onToggle={(muted) => void tabs.setMuted(tab.id, muted)}
+                />{/if}
+              <!-- A rail has no row to put a close control in, so it rides the
+             mark's corner, the way a notification's does. -->
+              {#if !tabs.loneNewTab(tab.id)}<button
+                  type="button"
+                  class="rail-close"
+                  title={m.close_tab()}
+                  aria-label={m.close_named_tab({ title: tab.title || m.untitled_tab() })}
+                  onclick={() => tabs.close(tab.id)}
+                  ><Icon icon={Cancel01Icon} size={8} strokeWidth={2.4} /></button
+                >{/if}
+            </li>
+          {/each}
+          <li data-cascade style:--cascade={entries.length + 1}>
+            {#if switcher}{@const label = m.tab_switcher_all({ count: tabs.tabs().length })}<button
+                type="button"
+                class="rail-item rail-new"
+                title={label}
+                aria-label={label}
+                onclick={switcher}
+              >
+                <Icon icon={GridViewIcon} size={16} />
+              </button>{:else}<button
+                type="button"
+                class="rail-item rail-new"
+                title={m.new_tab()}
+                aria-label={m.new_tab()}
+                onclick={tabs.open}
+              >
+                <Icon icon={Add01Icon} size={16} />
+              </button>{/if}
           </li>
-        {/each}
-        <li data-cascade style:--cascade={entries.length + 1}>
-          {#if switcher}{@const label = m.tab_switcher_all({ count: tabs.tabs().length })}<button
-              type="button"
-              class="rail-item rail-new"
-              title={label}
-              aria-label={label}
-              onclick={switcher}
-            >
-              <Icon icon={GridViewIcon} size={16} />
-            </button>{:else}<button
-              type="button"
-              class="rail-item rail-new"
-              title={m.new_tab()}
-              aria-label={m.new_tab()}
-              onclick={tabs.open}
-            >
-              <Icon icon={Add01Icon} size={16} />
-            </button>{/if}
-        </li>
-      </ul>
+        </ul>
+      </div>
+      {#if barShown}<TabScrollbar {scroller} revision={entries.length} />{/if}
     </div>
     {#if peeking && after}<SpacePeek space={after} side="next" rail />{/if}
   </div>
@@ -293,6 +299,16 @@
   }
 
   .rail-sheet {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  /* The rail and the bar beside it: pinned here so it does not move with the
+     rows it measures. */
+  .rail-scroll-shell {
     position: relative;
     display: flex;
     flex: 1;

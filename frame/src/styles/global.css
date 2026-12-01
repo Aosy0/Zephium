@@ -157,27 +157,28 @@ textarea:focus-visible {
  * Under the pointer the capsule thickens to 8px and brightens, so the bar
  * answers the hand before the press: the 4px sliver still looks like a hint,
  * but the grab target is a bar you can see and aim at.
+ *
+ * The tab strips' bar is drawn by TabScrollbar instead, so its length can keep
+ * a floor however long the list grows. It is the only bar the strips have:
+ * Chromium's is hidden, so the capsule that is painted is the capsule that
+ * takes the press. Its 12px gutter moves onto the scroller as padding.
  */
 *::-webkit-scrollbar {
   width: 0;
   height: 0;
 }
 
-.scrolls::-webkit-scrollbar,
-.scrolls-visible::-webkit-scrollbar {
+.scrolls::-webkit-scrollbar {
   width: 12px;
   height: 12px;
 }
 
 .scrolls::-webkit-scrollbar-track,
-.scrolls::-webkit-scrollbar-corner,
-.scrolls-visible::-webkit-scrollbar-track,
-.scrolls-visible::-webkit-scrollbar-corner {
+.scrolls::-webkit-scrollbar-corner {
   background: transparent;
 }
 
-.scrolls::-webkit-scrollbar-thumb,
-.scrolls-visible::-webkit-scrollbar-thumb {
+.scrolls::-webkit-scrollbar-thumb {
   border: 4px solid transparent;
   border-radius: var(--radius-capsule);
   background-color: transparent;
@@ -190,14 +191,18 @@ textarea:focus-visible {
   background-color: var(--scroll-thumb);
 }
 
-/* The tab bar's own bar stays in sight: its thumb is the only clue that a
-   long list continues past the edge, and the person asked to see it. */
-.scrolls-visible::-webkit-scrollbar-thumb {
-  background-color: var(--scroll-thumb);
+/* The tab strips hide Chromium's bar: it would still hit-test over the drawn
+   one and take the press before the capsule saw it. The gutter it used to
+   occupy stays on the scroller as padding. */
+.scrolls-mark::-webkit-scrollbar {
+  display: none;
 }
 
-.scrolls::-webkit-scrollbar-thumb:hover,
-.scrolls-visible::-webkit-scrollbar-thumb:hover {
+.scroll-gutter {
+  padding-inline-end: 12px;
+}
+
+.scrolls::-webkit-scrollbar-thumb:hover {
   border-width: 2px;
   background-color: var(--scroll-thumb-hover);
 }

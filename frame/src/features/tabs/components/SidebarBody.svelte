@@ -7,6 +7,7 @@
   import Icon from "$shared/ui/Icon";
   import type { SidebarEntry } from "../lib/sidebar-model";
   import TabList from "./TabList.svelte";
+  import TabScrollbar from "./TabScrollbar.svelte";
   import TabSelectionBar from "./TabSelectionBar.svelte";
   import { TabSelection } from "../lib/tab-selection.svelte";
   import { revealTab } from "../lib/reveal-tab";
@@ -34,6 +35,7 @@
 
   const selection = new TabSelection();
   const backgroundClick = openOnBackgroundMiddleClick(tabs.open);
+  const barShown = $derived(preferences.value("tabs.scrollbar") === "true");
   export function clearSelection() {
     selection.clear();
   }
@@ -101,7 +103,9 @@
   the difference by having no close control.
 
   The scroller opts out of the sidebar's deep drag region: a press on the
-  scrollbar belongs to the scrollbar, not to a window drag.
+  scrollbar belongs to the scrollbar, not to a window drag. The bar itself is
+  drawn by TabScrollbar, because a thumb as long as the list's ratio is a
+  sliver to grab once a space holds a thousand tabs.
 -->
 <!-- Opening a tab never scrolls away with the tabs it adds to. -->
 {#if spaced}<SpaceBar {extras} onOpenChange={(open) => (spacePanelOpen = open)} />{:else}<div
@@ -123,47 +127,51 @@
 >
   <div bind:this={sheet} class="space-sheet">
     {#if peeking && before}<SpacePeek space={before} side="prev" />{/if}
-    <div
-      bind:this={scroller}
-      data-sheet="current"
-      data-tabs-drop
-      data-under-panel
-      use:rememberScroll={`${tabs.profile()?.id}/${tabs.activeSpaceId()}/tabs`}
-      class="tab-scroller scroll-edges"
-      class:scrolls-visible={preferences.value("tabs.scrollbar") === "true"}
-      data-tauri-drag-region="false"
-      data-glide-scroller
-      {...backgroundClick}
-    >
-      <TabList
-        {selection}
-        {rangeOrder}
-        onVisibleOrder={(order) => (pinnedOrder = order)}
-        selectionEscapeBlocked={spacePanelOpen}
-        entries={pinned}
-        section="pinned"
-        label={m.pinned_tabs()}
-        cascadeFrom={1}
-        {splitting}
-        {onSelect}
-      />
+    <div class="tab-scroll-shell">
+      <div
+        bind:this={scroller}
+        data-sheet="current"
+        data-tabs-drop
+        data-under-panel
+        use:rememberScroll={`${tabs.profile()?.id}/${tabs.activeSpaceId()}/tabs`}
+        class="tab-scroller scroll-edges"
+        class:scrolls-mark={barShown}
+        class:scroll-gutter={barShown}
+        data-tauri-drag-region="false"
+        data-glide-scroller
+        {...backgroundClick}
+      >
+        <TabList
+          {selection}
+          {rangeOrder}
+          onVisibleOrder={(order) => (pinnedOrder = order)}
+          selectionEscapeBlocked={spacePanelOpen}
+          entries={pinned}
+          section="pinned"
+          label={m.pinned_tabs()}
+          cascadeFrom={1}
+          {splitting}
+          {onSelect}
+        />
 
-      {#if pinned.length > 0}
-        <div class="tab-divider" aria-hidden="true"></div>
-      {/if}
+        {#if pinned.length > 0}
+          <div class="tab-divider" aria-hidden="true"></div>
+        {/if}
 
-      <TabList
-        {selection}
-        {rangeOrder}
-        onVisibleOrder={(order) => (todayOrder = order)}
-        selectionEscapeBlocked={spacePanelOpen}
-        entries={today}
-        section="today"
-        label={m.open_tabs()}
-        cascadeFrom={pinned.length + 1}
-        {splitting}
-        {onSelect}
-      />
+        <TabList
+          {selection}
+          {rangeOrder}
+          onVisibleOrder={(order) => (todayOrder = order)}
+          selectionEscapeBlocked={spacePanelOpen}
+          entries={today}
+          section="today"
+          label={m.open_tabs()}
+          cascadeFrom={pinned.length + 1}
+          {splitting}
+          {onSelect}
+        />
+      </div>
+      {#if barShown}<TabScrollbar {scroller} revision={tabs.tabs().length} />{/if}
     </div>
     <TabSelectionBar {selection} />
     {#if peeking && after}<SpacePeek space={after} side="next" />{/if}
@@ -182,6 +190,16 @@
   }
 
   .space-sheet {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  /* The list and the bar beside it. The bar is pinned to this box rather than
+     to the list, or it would scroll away with the rows it measures. */
+  .tab-scroll-shell {
     position: relative;
     display: flex;
     flex: 1;
