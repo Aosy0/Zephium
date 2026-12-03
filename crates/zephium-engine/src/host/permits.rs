@@ -252,6 +252,8 @@ pub(super) fn queue_navigation_completion(
         {
             host.complete_title_attribution(id, &queued_permit, &queued_navigation, epoch);
             host.emit_navigation_ready(id, &queued_permit, &queued_navigation, epoch);
+            #[cfg(target_os = "windows")]
+            host.restore_windows_scroll(id);
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             if let Some((committed, url)) = queued_navigation.committed_snapshot() {
                 if committed == epoch {

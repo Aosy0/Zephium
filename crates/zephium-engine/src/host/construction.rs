@@ -329,6 +329,8 @@ impl EngineHost {
             }
             self.partitions.insert(id, partition);
             self.views.insert(id, spare.view);
+            #[cfg(target_os = "windows")]
+            self.attach_windows_restore(id, partition, url);
             self.finish_new_view_insertion(id, &event_token);
             return;
         }
@@ -350,6 +352,8 @@ impl EngineHost {
             }
             self.partitions.insert(id, partition);
             self.views.insert(id, view);
+            #[cfg(target_os = "windows")]
+            self.attach_windows_restore(id, partition, url);
             self.finish_new_view_insertion(id, &event_token);
         } else {
             eprintln!("view-create: native build returned no view");

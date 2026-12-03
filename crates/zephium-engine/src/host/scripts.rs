@@ -82,7 +82,6 @@ pub(super) const DISCARD_SAFETY_BOOTSTRAP_JS: &str = r#"(function(){
   var scrollingElement = captureGetter(Document.prototype, 'scrollingElement');
   var scrollLeft = captureGetter(Element.prototype, 'scrollLeft');
   var scrollTop = captureGetter(Element.prototype, 'scrollTop');
-  var historyLength = captureGetter(History.prototype, 'length');
   var isContentEditable = captureGetter(HTMLElement.prototype, 'isContentEditable');
   var isConnected = captureGetter(Node.prototype, 'isConnected');
   var textContent = captureGetter(Node.prototype, 'textContent');
@@ -511,14 +510,17 @@ pub(super) const DISCARD_SAFETY_BOOTSTRAP_JS: &str = r#"(function(){
       (at - lastEdit < EDIT_GRACE_MS ? 2048 : 0);
   }
   try {
-    Object.defineProperty(report, 'top', {value: function(allowBootstrap) {
+    // One primitive string: the protection mask, then the scroll offset a
+    // restored view should return to. Scroll position and back/forward
+    // history are carried by the host across a discard instead of vetoing it.
+    Object.defineProperty(report, 'top', {value: function() {
       var mask = report();
-      if ((mask & ~1024) !== 1) return mask;
+      if ((mask & ~1024) !== 1) return '' + mask;
       try {
         var scroller = callGetter(scrollingElement, document);
-        if (!scroller || callGetter(scrollLeft, scroller) !== 0 || callGetter(scrollTop, scroller) !== 0) return 256;
-        var length = callGetter(historyLength, history);
-        return length === 1 || (allowBootstrap === true && length === 2) ? mask : 256;
+        if (!scroller) return '' + mask + ':0:0';
+        return '' + mask + ':' + callGetter(scrollLeft, scroller) + ':' +
+          callGetter(scrollTop, scroller);
       } catch (_) { return 256; }
     }, writable:false, configurable:false});
     Object.freeze(report);
@@ -542,10 +544,7 @@ pub(super) const DISCARD_SAFETY_QUERY_JS: &str = r#"(function(){
 
 #[cfg(target_os = "windows")]
 pub(super) const DISCARD_TOP_QUERY_JS: &str =
-    "(()=>{try{return globalThis.__zephium_discard_safety_v1__.top(false)}catch(_){return 256}})()";
-#[cfg(target_os = "windows")]
-pub(super) const DISCARD_BOOTSTRAP_TOP_QUERY_JS: &str =
-    "(()=>{try{return globalThis.__zephium_discard_safety_v1__.top(true)}catch(_){return 256}})()";
+    "(()=>{try{return globalThis.__zephium_discard_safety_v1__.top()}catch(_){return 256}})()";
 
 // Suspension keeps every byte of page state, so only audible or capturing
 // work vetoes it; readiness, edits and uncertainty matter only to discard.
