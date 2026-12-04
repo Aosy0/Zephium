@@ -2533,7 +2533,7 @@ pub(crate) fn apply_chrome_presentation(
       const address = document.querySelector("[data-zephium-address]");
       if (!(address instanceof HTMLInputElement)) return rejected;
       let expected = "";
-      try {{ expected = new URL(tab.url).host; }} catch (_) {{ return rejected; }}
+      try {{ expected = new URL(tab.url).href; }} catch (_) {{ return rejected; }}
       if (address.value !== expected) {{
         address.value = expected;
         address.dispatchEvent(new Event("input", {{ bubbles: true }}));
@@ -2602,10 +2602,10 @@ pub(crate) fn restore_browser_chrome(
         const failure = active.failure;
         const failed = !!failure && (failure.covers_page || (!active.loading && (!active.url || active.availability?.state === 'sleeping')));
         const shown = failed ? failure.url : active.url;
-        let host = '';
-        try {{ host = shown ? new URL(shown).host : ''; }} catch {{ return ''; }}
-        if (address.value !== host) {{ address.value = host; address.dispatchEvent(new Event('input', {{ bubbles: true }})); }}
-        if (address.value !== host) return '';
+        let expected = '';
+        try {{ expected = shown ? new URL(shown).href : ''; }} catch {{ return ''; }}
+        if (address.value !== expected) {{ address.value = expected; address.dispatchEvent(new Event('input', {{ bubbles: true }})); }}
+        if (address.value !== expected) return '';
         if (!!document.querySelector('[data-zephium-new-tab]') !== ((active.content ?? 'web') === 'web' && !active.url && !active.loading && !failed)) return '';
       }}
       void document.documentElement.getBoundingClientRect();
@@ -10301,8 +10301,26 @@ mod tests {
         assert!(dispatch < row && row < title && title < address && address < new_tab);
         assert!(new_tab < layout);
         assert!(barrier.contains("tab.projection_revision"));
+        assert!(barrier.contains("new URL(tab.url).href"));
         assert!(barrier.contains("zephium-presentation-v1:"));
         assert!(barrier.contains("eval_with_callback"));
+    }
+
+    #[test]
+    fn browser_return_barrier_restores_the_full_address_the_frame_shows() {
+        let source = include_str!("lib.rs");
+        let barrier = source
+            .split("pub(crate) fn restore_browser_chrome(")
+            .nth(1)
+            .expect("browser return barrier")
+            .split("/// What the launcher draws from the theme")
+            .next()
+            .expect("bounded browser return barrier");
+
+        assert!(barrier.contains("new URL(shown).href"));
+        assert!(barrier.contains("failure.url : active.url"));
+        assert!(barrier.contains("address.value !== expected"));
+        assert!(barrier.contains("address.dispatchEvent(new Event('input'"));
     }
 
     #[test]

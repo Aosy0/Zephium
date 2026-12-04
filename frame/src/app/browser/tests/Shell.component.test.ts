@@ -118,7 +118,7 @@ test("Settings takes the whole column and returns to the same web tab", async ()
   const rows = tabRows();
   expect(rows[0]?.querySelector("[data-zephium-tab-label]")?.textContent).toBe(tab.title);
   expect(screen.container.querySelector<HTMLInputElement>("[data-zephium-address]")?.value).toBe(
-    "example.com",
+    "https://example.com/",
   );
 });
 

@@ -110,7 +110,7 @@ test("a refused page over the last one shows its own address, without the last p
       },
     },
   );
-  expect(input.value).toBe("blocked-badware.test");
+  expect(input.value).toBe("https://blocked-badware.test/win");
   // No site to describe: the lock and site details belong to a loaded page.
   expect(screen.container.querySelector("[data-trailing]")?.textContent).toBe("null");
   input.focus();
@@ -122,7 +122,7 @@ test("a first page that could not open keeps its address in the field", async ()
     {},
     { url: null, failure: { url: "http://localtest.me/", reason: "unreachable" } },
   );
-  expect(input.value).toBe("localtest.me");
+  expect(input.value).toBe("http://localtest.me/");
   input.focus();
   await expect.poll(() => input.value).toBe("http://localtest.me/");
 });
@@ -148,13 +148,13 @@ test("the location shortcut on a refused page edits the refused address", async 
   uiCommands.dispose();
 });
 
-test("editing shows the whole address and rests on the host", async () => {
+test("editing shows the whole address and rests on it", async () => {
   const { input } = await field();
-  expect(input.value).toBe("www.wikipedia.org");
+  expect(input.value).toBe("https://www.wikipedia.org/wiki/Premium");
   input.focus();
   await expect.poll(() => input.value).toBe("https://www.wikipedia.org/wiki/Premium");
   input.blur();
-  await expect.poll(() => input.value).toBe("www.wikipedia.org");
+  await expect.poll(() => input.value).toBe("https://www.wikipedia.org/wiki/Premium");
 });
 
 test("a press anywhere else in the chrome ends editing", async () => {
@@ -167,7 +167,7 @@ test("a press anywhere else in the chrome ends editing", async () => {
   expect(document.activeElement).toBe(input);
   elsewhere.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
   expect(document.activeElement).not.toBe(input);
-  await expect.poll(() => input.value).toBe("www.wikipedia.org");
+  await expect.poll(() => input.value).toBe("https://www.wikipedia.org/wiki/Premium");
   elsewhere.remove();
 });
 
@@ -190,7 +190,7 @@ test("a native blocked-popup projection is visible without changing the address"
   await expect.element(card).toHaveTextContent("Pop-up blocked");
   await expect.element(card).toHaveTextContent("example.com");
   await expect.element(card.getByRole("button", { name: "Open" })).toBeVisible();
-  expect(input.value).toBe("www.wikipedia.org");
+  expect(input.value).toBe("https://www.wikipedia.org/wiki/Premium");
 });
 
 test("a page's link for another app asks before it opens", async () => {
@@ -294,7 +294,7 @@ test("a new tab, an internal page and a blank page have no site to be told of", 
   await expect.poll(() => told(internal)).toBeNull();
   internal.unmount();
 
-  const about = await pageWithout({ url: "about:blank" });
+  const about = await pageWithout({ url: "about:blank" }, "about:blank");
   await expect.poll(() => told(about)).toBeNull();
 });
 
@@ -317,14 +317,14 @@ test("the field itself carries no site glyph and no zoom badge", async () => {
     .not.toBeInTheDocument();
 });
 
-async function pageWithout(change: Record<string, unknown>) {
+async function pageWithout(change: Record<string, unknown>, shown = "") {
   const { screen, input } = await field();
   emitNativeEvent("tabChanged", {
     ...tabs.activeTab()!,
     projection_revision: stamp(),
     ...change,
   });
-  await expect.poll(() => input.value).toBe("");
+  await expect.poll(() => input.value).toBe(shown);
   return screen;
 }
 
