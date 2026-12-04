@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Cancel01Icon, Maximize01Icon, MinusSignIcon } from "@hugeicons/core-free-icons";
+  import { Cancel01Icon, MinusSignIcon } from "@hugeicons/core-free-icons";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import Icon from "$shared/ui/Icon";
 </script>
@@ -21,7 +21,7 @@
     title="Maximize or restore"
     onclick={() => void getCurrentWindow().toggleMaximize()}
   >
-    <Icon icon={Maximize01Icon} size={11} />
+    <span class="window-glyph"></span>
   </button>
   <button
     type="button"
@@ -33,3 +33,12 @@
     <Icon icon={Cancel01Icon} size={13} />
   </button>
 </div>
+
+<style>
+  .window-glyph {
+    display: block;
+    width: 10px;
+    height: 10px;
+    border: 1px solid currentcolor;
+  }
+</style>
