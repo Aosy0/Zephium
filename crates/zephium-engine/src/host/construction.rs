@@ -1624,11 +1624,15 @@ impl EngineHost {
                 let menu_navigation = navigation.clone();
                 let menu_presentation = presentation_permit.clone();
                 let menu_save = resource_save.clone();
+                let menu_sink = self.sink.clone();
+                let menu_source = id.clone();
                 builder = builder.with_native_context_menu_handler(move |controller, args| {
                     let admitted = super::page_open::filter_windows_context_menu(
                         &menu_permit,
                         &menu_navigation,
                         &menu_presentation,
+                        &menu_sink,
+                        menu_source.get(),
                         controller,
                         args,
                     );
