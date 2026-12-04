@@ -21,6 +21,34 @@
   </p>
 </div>
 
+## Zephium Unbound
+
+This repository is an unofficial fork of
+[Zephium](https://github.com/zephium-browser/Zephium), published as **Zephium
+Unbound**. It is not affiliated with the Zephium project. The source stays under
+the MPL-2.0 license; the Zephium name and logo do not, so this fork builds and
+ships under its own name.
+
+What is different here:
+
+- **Windows builds are their own product.** They install as Zephium Unbound,
+  with their own profile. When built with this fork's signed release feed they
+  update from it, never from upstream; a build without that feed never updates
+  itself.
+- **The tab ceiling is much higher.** A session holds 16,384 items instead of
+  1,024.
+- **Extensions scale up.** Windows runs up to 64 extensions at once instead of
+  8, and every installed extension can run.
+- **The tab strip scrolls like a list.** A drawn scrollbar keeps a 40 px
+  minimum thumb, reveals on hover, and takes drags, track clicks and the wheel.
+- **The address field can sit above the page.** The revealed title bar
+  optionally pushes the page down, and minimize, maximize and close sit at the
+  field's right edge.
+- **Search from a selection.** The Windows page menu can search the selected
+  text.
+
+Everything below is the upstream README.
+
 <details align="center">
   <summary><sub>Read in another language</sub></summary>
   <sub>
