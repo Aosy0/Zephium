@@ -8839,16 +8839,6 @@ pub fn run() {
                 APP_STORE.set(store.clone()).map_err(|_| {
                     std::io::Error::other("process-global application store is already installed")
                 })?;
-                #[cfg(target_os = "windows")]
-                platform::windows::set_caption_shift(
-                    app.handle(),
-                    app_setting("ui.caption-shift").as_deref() == Some("true"),
-                );
-                #[cfg(target_os = "windows")]
-                platform::windows::set_caption_top(
-                    app.handle(),
-                    caption_top(app_setting("ui.address-position").as_deref() == Some("top")),
-                );
                 let startup = startup_recovery::begin(&data_dir);
                 let recovery_needed = match &startup {
                     Ok(attempt) => attempt.requires_recovery(),
@@ -8887,6 +8877,20 @@ pub fn run() {
                         #[cfg(target_os = "windows")]
                         setup_privileged_environments,
                     )?;
+                    // The main window exists only once setup has built it,
+                    // and a task posted to the main thread before that runs
+                    // at once against no window at all; settle the caption
+                    // preferences here, where they reach the installed one.
+                    #[cfg(target_os = "windows")]
+                    platform::windows::set_caption_shift(
+                        app.handle(),
+                        app_setting("ui.caption-shift").as_deref() == Some("true"),
+                    );
+                    #[cfg(target_os = "windows")]
+                    platform::windows::set_caption_top(
+                        app.handle(),
+                        caption_top(app_setting("ui.address-position").as_deref() == Some("top")),
+                    );
                 }
                 Ok(())
             })();
@@ -10409,6 +10413,32 @@ mod tests {
 
         assert!(framework_result.is_ok());
         assert_eq!(captured, Some("simulated setup admission failure"));
+    }
+
+    #[test]
+    fn caption_preferences_are_settled_after_the_main_window_is_built() {
+        let source = include_str!("lib.rs");
+        let production = source
+            .split("#[cfg(test)]")
+            .next()
+            .expect("desktop production source");
+        let setup = production
+            .split(".setup(move |app| {")
+            .nth(1)
+            .and_then(|body| body.split(".build(context)").next())
+            .expect("bounded initial setup");
+        // A task posted to the main thread during setup runs at once, before
+        // any window exists, so both preferences must be settled after it.
+        let built = setup
+            .find("finish_browser_setup(")
+            .expect("browser setup continuation");
+        for preference in ["set_caption_shift(", "set_caption_top("] {
+            let call = setup
+                .find(preference)
+                .expect("caption preference at startup");
+            assert!(built < call, "{preference} must follow the main window");
+            assert_eq!(setup.matches(preference).count(), 1);
+        }
     }
 
     #[test]
