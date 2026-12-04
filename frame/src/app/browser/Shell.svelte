@@ -48,6 +48,7 @@
 
   import { onDestroy, onMount, tick } from "svelte";
   import Button from "$shared/ui/Button";
+  import WindowControls from "$shared/ui/WindowControls";
   import { events } from "$shared/ipc/native-events";
   import { askSettings, handleNativeSection } from "$features/settings";
   import * as m from "$shared/i18n/messages";
@@ -638,6 +639,7 @@
     {#if addressAtTop && !inWork}
       <div class="stage-address" data-tauri-drag-region>
         <AddressField trailing={addressTrailing} />
+        {#if IS_WINDOWS}<WindowControls />{/if}
       </div>
     {/if}
     {#if browserPage.navigationFailed()}<div class="navigation-error" role="alert">
@@ -834,6 +836,7 @@
     display: flex;
     flex: none;
     align-items: center;
+    gap: 8px;
     height: 44px;
     padding-inline-start: 8px;
   }

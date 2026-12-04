@@ -52,6 +52,25 @@ const BACKDROPS = {
   mica: { light: "rgb(238 238 240 / 86%)", dark: "rgb(30 30 34 / 86%)" },
 };
 
+test("the top address band puts the window controls after the field, with gutters", async () => {
+  await page.viewport(1100, 760);
+  native.settings = { "ui.address-position": "top" };
+  await paint();
+  const screen = await render(Shell);
+  const band = screen.container.querySelector<HTMLElement>(".stage-address");
+  expect(band).not.toBeNull();
+  const form = band!.querySelector("form")!;
+  const buttons = [...band!.querySelectorAll(".window-button")];
+  expect(buttons).toHaveLength(3);
+  const bandRect = band!.getBoundingClientRect();
+  const formRect = form.getBoundingClientRect();
+  const first = buttons[0]!.getBoundingClientRect();
+  const last = buttons[2]!.getBoundingClientRect();
+  expect(Math.round(formRect.left - bandRect.left)).toBe(8);
+  expect(Math.round(first.left - formRect.right)).toBe(8);
+  expect(Math.round(bandRect.right - last.right)).toBe(8);
+});
+
 for (const [material, glass] of Object.entries(BACKDROPS))
   for (const theme of ["dark", "light"] as const) {
     test(`windows over ${material}, ${theme}`, async () => {
