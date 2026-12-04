@@ -10,6 +10,8 @@ pub const KEYS: &[&str] = &[
     "ui.accent",
     "ui.material",
     "ui.reduce-motion",
+    "ui.address-position",
+    "ui.caption-shift",
     "ui.newtab-greeting",
     "ui.newtab-name",
     "ui.newtab-clock",
@@ -325,6 +327,7 @@ pub fn value_allowed(key: &str, value: &str) -> bool {
         }
         "search.suggestions"
         | "ui.reduce-motion"
+        | "ui.caption-shift"
         | "ui.newtab-greeting"
         | "ui.newtab-name"
         | "ui.newtab-clock"
@@ -352,6 +355,8 @@ pub fn value_allowed(key: &str, value: &str) -> bool {
         | "focus.breaks" => {
             matches!(value, "true" | "false")
         }
+        // Where the address and search field sits inside the window.
+        "ui.address-position" => matches!(value, "sidebar" | "top"),
         _ => false,
     }
 }
@@ -404,6 +409,19 @@ mod tests {
         assert!(value_allowed("privacy.smartscreen", "true"));
         assert!(value_allowed("privacy.smartscreen", "false"));
         assert!(!value_allowed("privacy.smartscreen", "off"));
+    }
+
+    #[test]
+    fn layout_preferences_accept_only_the_shipped_placements() {
+        for key in ["ui.address-position", "ui.caption-shift"] {
+            assert!(KEYS.contains(&key));
+        }
+        assert!(value_allowed("ui.address-position", "sidebar"));
+        assert!(value_allowed("ui.address-position", "top"));
+        assert!(!value_allowed("ui.address-position", "bottom"));
+        assert!(value_allowed("ui.caption-shift", "true"));
+        assert!(value_allowed("ui.caption-shift", "false"));
+        assert!(!value_allowed("ui.caption-shift", "on"));
     }
 
     #[test]

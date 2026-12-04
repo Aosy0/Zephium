@@ -968,6 +968,21 @@ impl Shell {
             self.search.include_history = value == "true";
         }
         self.tab_preferences.apply(&key, &value);
+        if key == "ui.address-position" {
+            let caption = if value == "top" {
+                zephium_core::layout::ADDRESS_BAR_HEIGHT
+            } else {
+                0.0
+            };
+            for window in self.windows.iter_mut() {
+                // Mini and app windows draw no address field; the band is the
+                // main window's.
+                if matches!(window.kind, zephium_core::windows::WindowKind::Main) {
+                    window.metrics.caption = caption;
+                }
+            }
+            let _ = self.relayout();
+        }
         if self.proxy.apply(&key, &value) {
             let server = self.proxy.server();
             let enabled = server.is_some();

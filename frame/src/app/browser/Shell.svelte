@@ -16,7 +16,13 @@
   import RenderBoundary from "$shared/ui/RenderBoundary";
   import { loadClearSiteData, loadSettings } from "$features/settings";
   import { EssentialTile } from "$features/essentials";
-  import { AddressField, SiteDetails, SiteHead, findInPage } from "$features/address";
+  import {
+    AddressField,
+    SiteDetails,
+    SiteHead,
+    findInPage,
+    type SitePage,
+  } from "$features/address";
   import { SidebarPagePermission } from "$features/permissions";
   import { Dock } from "$features/dock";
   import { DownloadPulse, DownloadStatus } from "$features/downloads";
@@ -243,6 +249,10 @@
   // own head, as Work does.
   let toolPage = $derived(browserPage.toolPage());
   let besideRail = $derived(paneled || toolPage);
+  // The address field sits above the tab list, or, when chosen, above the page.
+  // Work keeps its own column wherever the field is: its pages fill the window.
+  const addressAtTop = $derived(preferences.value("ui.address-position") === "top");
+  const addressInSidebar = $derived(!addressAtTop || inWork);
   let incognito = $derived(tabs.profile()?.kind === "incognito");
   // The column's body settles in only when the environment changes, never on launch.
   let modeSwitched = $state(false);
@@ -451,6 +461,27 @@
 
 <!-- The chrome view starts at the window's corner in every shape and draws
      the gutter itself, which stays a place to drag the window by. -->
+<!-- The page controls that ride the address field, in either placement. -->
+{#snippet addressTrailing(page: SitePage | null)}
+  <UtilityTray
+    label={page === null
+      ? m.utilities()
+      : page.warning
+        ? m.site_info_label_status({ status: page.warning })
+        : m.site_info_label()}
+    warning={page?.warning}
+  >
+    {#snippet children(open)}
+      {#snippet siteHead(name: string | null, control?: Snippet)}
+        <SiteHead {page} label={name}>{@render control?.()}</SiteHead>
+      {/snippet}
+      <BlockerShield {open} head={page ? siteHead : undefined} />
+      <ExtensionsSection />
+      <SiteDetails {page} {open} />
+    {/snippet}
+  </UtilityTray>
+{/snippet}
+
 <div
   class="shell flex h-screen w-screen p-2"
   data-tauri-drag-region
@@ -464,12 +495,14 @@
   <Sidebar
     >{#snippet browserBody(compact)}
       {#if compact && (inWork || besideRail)}
-        {#if !inWork && !(toolPage && !paneled)}<AddressField {compact} /><StoreInstallRail />{/if}
+        {#if !inWork && !(toolPage && !paneled)}
+          {#if addressInSidebar}<AddressField {compact} />{/if}<StoreInstallRail />
+        {/if}
         {#if paneled && IS_WINDOWS}
           {#if browserPage.currentPage() === "settings"}<ModeTabs compact standalone />{/if}
           <div class="rail-search"><SidebarSearch /></div>
         {:else if paneled}<ModeTabs compact standalone />{/if}
-      {:else if compact}<AddressField {compact} /><StoreInstallRail />
+      {:else if compact}{#if addressInSidebar}<AddressField {compact} />{/if}<StoreInstallRail />
       {:else if !incognito && preferences.enabled("work")}<div class="sidebar-head">
           <ModeTabs />
         </div>{/if}
@@ -491,27 +524,7 @@
             whole column, field included; the tray rides the field itself,
             because everything in it acts on the page the field names.
           -->
-            <AddressField {compact}>
-              {#snippet trailing(page)}
-                <UtilityTray
-                  label={page === null
-                    ? m.utilities()
-                    : page.warning
-                      ? m.site_info_label_status({ status: page.warning })
-                      : m.site_info_label()}
-                  warning={page?.warning}
-                >
-                  {#snippet children(open)}
-                    {#snippet siteHead(name: string | null, control?: Snippet)}
-                      <SiteHead {page} label={name}>{@render control?.()}</SiteHead>
-                    {/snippet}
-                    <BlockerShield {open} head={page ? siteHead : undefined} />
-                    <ExtensionsSection />
-                    <SiteDetails {page} {open} />
-                  {/snippet}
-                </UtilityTray>
-              {/snippet}
-            </AddressField>
+            {#if addressInSidebar}<AddressField {compact} trailing={addressTrailing} />{/if}
             <!-- Work floats its page over the whole window, sidebar included. -->
             {#if !inWork}<SidebarPagePermission />{/if}
 
@@ -622,6 +635,11 @@
       >{/snippet}</Sidebar
   >
   <div class="stage-column">
+    {#if addressAtTop && !inWork}
+      <div class="stage-address" data-tauri-drag-region>
+        <AddressField trailing={addressTrailing} />
+      </div>
+    {/if}
     {#if browserPage.navigationFailed()}<div class="navigation-error" role="alert">
         {m.browser_nav_failed()}
       </div>{/if}
@@ -808,6 +826,21 @@
   .stage-column > :global(main) {
     flex: 1;
     min-height: 0;
+  }
+
+  /* The field spans the page's own column: the same 8px gutter the stage
+     adds inside the window's padding. */
+  .stage-address {
+    display: flex;
+    flex: none;
+    align-items: center;
+    height: 44px;
+    padding-inline-start: 8px;
+  }
+
+  .stage-address > :global(form) {
+    flex: 1;
+    min-width: 0;
   }
 
   .rail-search {

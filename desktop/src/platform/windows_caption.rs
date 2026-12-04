@@ -80,6 +80,12 @@ struct State {
     strip: HWND,
     edge: HWND,
     buttons: [HWND; 3],
+    // The person asked the page to move down while the caption is out. Off
+    // leaves the page in place and stands the caption over it.
+    shift: bool,
+    // The band the frame reserves above the page, so a revealed caption stands
+    // below it instead of over it. Logical pixels from the window's top.
+    top: f64,
     expanded: bool,
     suppressed: bool,
     suppressions: u8,
@@ -200,6 +206,8 @@ pub fn install(window: &WebviewWindow) -> bool {
             strip,
             edge,
             buttons,
+            shift: false,
+            top: 0.0,
             expanded: false,
             suppressed: false,
             suppressions: 0,
@@ -306,6 +314,35 @@ pub fn set_page_left(window: &WebviewWindow, page_left: Option<f64>) {
         if let Some(state) = state_of(window) {
             if (*state).page_left != page_left {
                 (*state).page_left = page_left;
+                layout(state);
+            }
+        }
+    }
+}
+
+/// Lets a revealed caption move the page down, or leaves the page in place
+/// under it. Runs on the window's UI thread.
+pub fn set_shift_enabled(window: &WebviewWindow, enabled: bool) {
+    // SAFETY: see state_of.
+    unsafe {
+        if let Some(state) = state_of(window) {
+            if (*state).shift == enabled {
+                return;
+            }
+            (*state).shift = enabled;
+            layout(state);
+        }
+    }
+}
+
+/// Keeps a revealed caption below the band the frame reserves at the top,
+/// for an address field placed above the page. Runs on the window's UI thread.
+pub fn set_top(window: &WebviewWindow, top: f64) {
+    // SAFETY: see state_of.
+    unsafe {
+        if let Some(state) = state_of(window) {
+            if (*state).top != top {
+                (*state).top = top;
                 layout(state);
             }
         }
@@ -423,6 +460,7 @@ unsafe fn render(p: *mut State) -> bool {
     let _ = GetClientRect((*p).owner, &mut rect);
     let mut origin = POINT::default();
     let _ = ClientToScreen((*p).owner, &mut origin);
+    let top = ((*p).top * f64::from(dpi) / 96.0).round() as i32;
     let shown = (height as f64 * f64::from((*p).opacity) / 255.0).round() as i32;
     let foreground = GetForegroundWindow();
     let index = |hwnd| (*p).buttons.iter().position(|button| *button == hwnd);
@@ -452,7 +490,7 @@ unsafe fn render(p: *mut State) -> bool {
         (*p).strip,
         POINT {
             x: origin.x + rect.right - width,
-            y: origin.y,
+            y: origin.y + top,
         },
         shown,
         (*p).opacity,
@@ -464,6 +502,26 @@ unsafe fn render(p: *mut State) -> bool {
         crate::write_diagnostic(format_args!("caption: alpha surface presentation failed"));
     }
     ok
+}
+
+/// The page's displacement and the caption's band at this fade: the page's
+/// travel while it moves down, the caption's own height while it only fades
+/// over a stationary page.
+fn reveal_band(shift: bool, opacity: u8, height: i32) -> (i32, i32) {
+    let progress = f64::from(opacity) / 255.0;
+    let displacement = if shift {
+        (height as f64 * progress).round() as i32
+    } else {
+        0
+    };
+    let shown = if shift {
+        displacement
+    } else if opacity > 0 {
+        height
+    } else {
+        0
+    };
+    (displacement, shown)
 }
 unsafe fn layout(p: *mut State) {
     if (*p).laying_out {
@@ -484,6 +542,7 @@ unsafe fn layout(p: *mut State) {
         .clamp(0, (rect.right - controls_width).max(0));
     let mut origin = POINT::default();
     let _ = ClientToScreen(owner, &mut origin);
+    let top = ((*p).top * scale).round() as i32;
     // Owned popup z-order follows the owner. Hover may reveal an inactive
     // window, but must never raise it over another application's foreground.
     let show = !(*p).changing_state
@@ -507,8 +566,7 @@ unsafe fn layout(p: *mut State) {
         let _ = KillTimer(Some((*p).strip), HIDE);
         announce(p, false, 0);
     }
-    let progress = f64::from((*p).opacity) / 255.0;
-    let displacement = (height as f64 * progress).round() as i32;
+    let (displacement, shown) = reveal_band((*p).shift, (*p).opacity, height);
     zephium_engine::set_window_caption_offset(
         owner.0 as isize,
         if (*p).page_left.is_some() {
@@ -518,7 +576,7 @@ unsafe fn layout(p: *mut State) {
         },
         (*p).page_left.is_some() && (*p).opacity > 0 && (*p).opacity < 255,
     );
-    let geometry = (origin.x, origin.y, rect.right, left, displacement, dpi);
+    let geometry = (origin.x, origin.y + top, rect.right, left, shown, dpi);
     if (*p).geometry != Some(geometry) {
         (*p).geometry = Some(geometry);
         let reveal_height = (8.0 * scale).round() as i32;
@@ -526,19 +584,19 @@ unsafe fn layout(p: *mut State) {
             (*p).edge,
             None,
             origin.x,
-            origin.y,
+            origin.y + top,
             rect.right.max(1),
             height.max(reveal_height),
             SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER,
         );
         let region = CreateRectRgn(0, 0, rect.right.max(1), reveal_height);
-        let band = CreateRectRgn(left, 0, rect.right.max(1), displacement);
+        let band = CreateRectRgn(left, 0, rect.right.max(1), shown);
         let _ = CombineRgn(Some(region), Some(region), Some(band), RGN_OR);
         let _ = DeleteObject(band.into());
         // Where the controls stand is theirs while they are out or on their
         // way. Away, the corner beneath belongs to the page: its own menu or
         // New Tab's settings is reached and hovered there, not the caption.
-        if displacement > 0 {
+        if (*p).opacity > 0 {
             let spot = CreateRectRgn(
                 (rect.right - controls_width).max(0),
                 0,
@@ -556,7 +614,7 @@ unsafe fn layout(p: *mut State) {
                 hwnd,
                 None,
                 rect.right - controls_width + padding + index as i32 * button_width,
-                displacement - height + padding,
+                shown - height + padding,
                 button_width,
                 button_height,
                 SWP_NOZORDER | SWP_NOACTIVATE,
@@ -568,7 +626,7 @@ unsafe fn layout(p: *mut State) {
         (*p).named = Some(zoomed);
         name_buttons(p, zoomed);
     }
-    let controls_visible = show && displacement > 0 && render(p);
+    let controls_visible = show && (*p).opacity > 0 && render(p);
     visible((*p).strip, controls_visible);
     // A withdrawn button is only painted. Taking its window off the input host
     // leaves nothing to click, focus or announce.
@@ -1870,6 +1928,16 @@ mod focus_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_stationary_page_keeps_its_place_under_the_caption() {
+        assert_eq!(reveal_band(false, 0, 46), (0, 0));
+        assert_eq!(reveal_band(false, 1, 46), (0, 46));
+        assert_eq!(reveal_band(false, 128, 46), (0, 46));
+        assert_eq!(reveal_band(false, 255, 46), (0, 46));
+        assert_eq!(reveal_band(true, 0, 46), (0, 0));
+        assert_eq!(reveal_band(true, 128, 46), (23, 23));
+        assert_eq!(reveal_band(true, 255, 46), (46, 46));
+    }
     #[test]
     fn failed_step_post_releases_queue_and_pacer_ownership() {
         let pacer = Pacer {

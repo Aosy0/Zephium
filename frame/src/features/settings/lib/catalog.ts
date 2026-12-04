@@ -68,6 +68,23 @@ export const fields = {
     description: m.settings_sidebar_desc,
     initial: "default",
   },
+  "appearance.address": {
+    section: "appearance",
+    label: m.pref_appearance_address,
+    description: m.pref_appearance_address_help,
+    initial: "sidebar",
+    options: [
+      { value: "sidebar", label: m.pref_appearance_address_option_0 },
+      { value: "top", label: m.pref_appearance_address_option_1 },
+    ],
+  },
+  "appearance.caption": {
+    section: "appearance",
+    windowsOnly: true,
+    label: m.pref_appearance_caption,
+    description: m.pref_appearance_caption_help,
+    initial: false,
+  },
   "appearance.material": {
     section: "appearance",
     label: m.settings_material,

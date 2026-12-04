@@ -1,5 +1,6 @@
 <script lang="ts">
   import PreferenceSelect from "../PreferenceSelect.svelte";
+  import PreferenceSwitch from "../PreferenceSwitch.svelte";
   import ZoomLevels from "../ZoomLevels.svelte";
   import ModePicker from "../appearance/ModePicker.svelte";
   import ThemeGallery from "../appearance/ThemeGallery.svelte";
@@ -172,6 +173,8 @@
       onchange={(v) => void preferences.set("sidebar.mode", v)}
     />
   </SettingsRow>
+  <PreferenceSelect id="appearance.address" preference="ui.address-position" />
+  {#if IS_WINDOWS}<PreferenceSwitch id="appearance.caption" preference="ui.caption-shift" />{/if}
 </SettingsGroup>
 
 <SettingsGroup title={m.look_typography()}>

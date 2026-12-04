@@ -542,6 +542,27 @@ pub fn set_caption_window_fullscreen(window: &WebviewWindow, fullscreen: bool) {
     caption::set_suppressed(window, caption::Suppression::Window, fullscreen);
 }
 
+/// Whether a revealed caption moves the page down, or stands over it.
+pub fn set_caption_shift(app: &tauri::AppHandle, enabled: bool) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        for window in handle.webview_windows().into_values() {
+            caption::set_shift_enabled(&window, enabled);
+        }
+    });
+}
+
+/// How far below the window's top a revealed caption stands, so it does not
+/// cover an address field the frame placed there. Logical pixels.
+pub fn set_caption_top(app: &tauri::AppHandle, top: f64) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        for window in handle.webview_windows().into_values() {
+            caption::set_top(&window, top);
+        }
+    });
+}
+
 pub(crate) fn set_window_fullscreen(window: &WebviewWindow, enter: bool) -> tauri::Result<()> {
     with_fullscreen_border(
         enter,

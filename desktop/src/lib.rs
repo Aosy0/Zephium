@@ -4106,6 +4106,17 @@ pub(crate) fn app_setting(key: &str) -> Option<String> {
     APP_STORE.get().and_then(|store| store.app_setting(key))
 }
 
+/// Where a revealed caption stands when the address field is placed above the
+/// page: below the window gutter and the field itself, so neither is covered.
+#[cfg(target_os = "windows")]
+fn caption_top(address_at_top: bool) -> f64 {
+    if address_at_top {
+        zephium_core::layout::Metrics::default().padding + zephium_core::layout::ADDRESS_BAR_HEIGHT
+    } else {
+        0.0
+    }
+}
+
 /// The appearance the app shows, which is the person's choice when they made
 /// one. A window's own theme reports the system's, so a light app on a dark
 /// Mac would otherwise paint its window and tint its glass for dark.
@@ -7761,6 +7772,14 @@ fn finish_browser_setup(
             if let Some(value) = id.strip_prefix("preference.ui.reduce-motion=") {
                 panel::set_reduce_motion(value == "true");
             }
+            #[cfg(target_os = "windows")]
+            if let Some(value) = id.strip_prefix("preference.ui.caption-shift=") {
+                platform::windows::set_caption_shift(&emit_handle, value == "true");
+            }
+            #[cfg(target_os = "windows")]
+            if let Some(value) = id.strip_prefix("preference.ui.address-position=") {
+                platform::windows::set_caption_top(&emit_handle, caption_top(value == "top"));
+            }
             if let Some(alert) = id.strip_prefix("focus.alert=") {
                 focus_alerts::phase_ended(&emit_handle, alert);
             }
@@ -8820,6 +8839,16 @@ pub fn run() {
                 APP_STORE.set(store.clone()).map_err(|_| {
                     std::io::Error::other("process-global application store is already installed")
                 })?;
+                #[cfg(target_os = "windows")]
+                platform::windows::set_caption_shift(
+                    app.handle(),
+                    app_setting("ui.caption-shift").as_deref() == Some("true"),
+                );
+                #[cfg(target_os = "windows")]
+                platform::windows::set_caption_top(
+                    app.handle(),
+                    caption_top(app_setting("ui.address-position").as_deref() == Some("top")),
+                );
                 let startup = startup_recovery::begin(&data_dir);
                 let recovery_needed = match &startup {
                     Ok(attempt) => attempt.requires_recovery(),

@@ -117,6 +117,8 @@ fn owner_captures_before_default_and_restores_only_a_surviving_child() {
                 strip: HWND::default(),
                 edge: HWND::default(),
                 buttons: [HWND::default(); 3],
+                shift: false,
+                top: 0.0,
                 expanded: false,
                 suppressed: false,
                 suppressions: 0,

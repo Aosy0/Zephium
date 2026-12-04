@@ -15,6 +15,8 @@ const defaults = {
   "ui.accent": "graphite",
   "ui.material": "auto",
   "ui.reduce-motion": "false",
+  "ui.address-position": "sidebar",
+  "ui.caption-shift": "false",
   "ui.newtab-greeting": "false",
   "ui.newtab-name": "false",
   "ui.newtab-clock": "true",
