@@ -24,6 +24,8 @@ const HIDE: usize = ID + 1;
 const FADE: usize = ID + 2;
 const CLOSE_SETTLED: usize = ID + 3;
 const REVEAL: usize = ID + 4;
+// The caption is held back until the owner has finished animating a state change.
+const STATE_SETTLED: usize = ID + 5;
 // How far down from the window's top the pointer asks for the caption over a
 // page: the gutter and a little of the page, not a page's own top bar.
 const TOP_REACH: f64 = 12.0;
@@ -770,6 +772,44 @@ unsafe fn resize_hit(p: *mut State, l: LPARAM) -> Option<u32> {
             .then_some(HTRIGHT)
     })
 }
+/// Moves the owned popups by the step the owner is about to take. The system
+/// moves an owned window only after its owner has moved and the message has
+/// come back, so during a drag the caption trails the frame by a step; the
+/// move loop hands over the step first.
+unsafe fn follow_move(p: *mut State, l: LPARAM) {
+    let proposed = l.0 as *const RECT;
+    if proposed.is_null() {
+        return;
+    }
+    let mut rect = RECT::default();
+    if GetWindowRect((*p).owner, &mut rect).is_err() {
+        return;
+    }
+    let step = ((*proposed).left - rect.left, (*proposed).top - rect.top);
+    if step == (0, 0) {
+        return;
+    }
+    for window in [(*p).strip, (*p).edge] {
+        let mut placed = RECT::default();
+        if GetWindowRect(window, &mut placed).is_err() {
+            continue;
+        }
+        let _ = SetWindowPos(
+            window,
+            None,
+            placed.left + step.0,
+            placed.top + step.1,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+        );
+    }
+    // The owner lands where the popups already are: say so, and the position
+    // that follows neither moves them again nor rebuilds the input region.
+    (*p).geometry = (*p).geometry.map(|(left, top, width, clip, shown, dpi)| {
+        (left + step.0, top + step.1, width, clip, shown, dpi)
+    });
+}
 unsafe fn prepare_state_change(p: *mut State) {
     // Remove both owned popups before focus repaint and the system animation.
     (*p).changing_state = true;
@@ -790,6 +830,7 @@ unsafe fn prepare_state_change(p: *mut State) {
     zephium_engine::set_window_caption_offset((*p).owner.0 as isize, 0.0, false);
     stop_motion(p);
     let _ = KillTimer(Some((*p).strip), HIDE);
+    let _ = KillTimer(Some((*p).owner), STATE_SETTLED);
     announce(p, false, 0);
 }
 /// Tells the chrome that the caption starts to come out or to go away, so
@@ -831,6 +872,25 @@ fn animates() -> bool {
         )
     };
     enabled.as_bool() && !super::menus::high_contrast()
+}
+/// Whether Windows animates minimize, maximize and restore. `animates` asks
+/// about a control's own fade, which is a separate setting and may stay on
+/// while the window jumps to its new state.
+fn animates_windows() -> bool {
+    let mut info = ANIMATIONINFO {
+        cbSize: std::mem::size_of::<ANIMATIONINFO>() as u32,
+        iMinAnimate: 1,
+    };
+    // SAFETY: fills the animation setting into a local of the size it names.
+    let _ = unsafe {
+        SystemParametersInfoW(
+            SPI_GETANIMATION,
+            info.cbSize,
+            Some((&mut info as *mut ANIMATIONINFO).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    info.iMinAnimate != 0 && !super::menus::high_contrast()
 }
 unsafe fn transition(p: *mut State, expanded: bool) {
     transition_in(p, expanded, animates());
@@ -1539,6 +1599,19 @@ unsafe extern "system" fn owner_proc(
         layout(p);
         return LRESULT(0);
     }
+    if msg == WM_TIMER && w.0 == STATE_SETTLED {
+        // Windows animates minimize, maximize and restore over the next frames,
+        // so a message that returned is not the frame at its new size. A step
+        // that moved the owner again says the animation is still running.
+        let settled = (*p).geometry;
+        layout(p);
+        if settled == (*p).geometry {
+            let _ = KillTimer(Some(hwnd), STATE_SETTLED);
+            (*p).changing_state = false;
+            layout(p);
+        }
+        return LRESULT(0);
+    }
     if !(*p).suppressed
         && !(*p).changing_state
         && !(*p).sizing
@@ -1566,6 +1639,9 @@ unsafe extern "system" fn owner_proc(
         resume_motion(p);
         SetTimer(Some((*p).strip), HIDE, 450, None);
         layout(p);
+    }
+    if msg == WM_MOVING {
+        follow_move(p, l);
     }
     if msg == WM_NCHITTEST {
         if let Some(hit) = resize_hit(p, l) {
@@ -1595,10 +1671,15 @@ unsafe extern "system" fn owner_proc(
         (msg == WM_ACTIVATE && activation_restores_focus(w)).then(|| (*p).reactivation_focus);
     let result = DefSubclassProc(hwnd, msg, w, l);
     // Keep the owned caption hidden through all synchronous size/focus messages.
-    // WM_SIZE alone is too early: Windows may still be animating the owner.
+    // WM_SIZE alone is too early: Windows may still be animating the owner, and
+    // a caption shown now would stand where the frame has not arrived yet.
     if state_command {
-        (*p).changing_state = false;
-        layout(p);
+        let delay = if animates_windows() {
+            FADE_MS
+        } else {
+            FRAME_MS * 2
+        };
+        SetTimer(Some(hwnd), STATE_SETTLED, delay, None);
     }
     if matches!(
         msg,
