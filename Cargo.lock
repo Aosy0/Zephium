@@ -7738,7 +7738,7 @@ dependencies = [
 
 [[package]]
 name = "zephium-desktop"
-version = "1.0.5-2"
+version = "1.0.5-3"
 dependencies = [
  "async-io",
  "base64 0.22.1",
