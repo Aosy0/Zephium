@@ -9,7 +9,10 @@ import { preferences } from "$domain/preferences";
 import Shell from "../Shell.svelte";
 import { paint, settle, shot, wallpaper } from "./look-bench";
 
-const native = vi.hoisted(() => ({ settings: {} as Record<string, string> }));
+const native = vi.hoisted(() => ({
+  settings: {} as Record<string, string>,
+  captionFrames: [] as boolean[],
+}));
 vi.mock("$shared/platform", () => ({ IS_MAC: false, IS_WINDOWS: true }));
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
@@ -33,6 +36,9 @@ vi.mock("$shared/ipc/bindings", async () => {
     sidebarResizeGuide: async () => true,
     settingGet: async (key: string) => native.settings[key] ?? null,
     settingSet: async () => ({ accepted: true, operation_id: null }),
+    setCaptionFrame: async (drawn: boolean) => {
+      native.captionFrames.push(drawn);
+    },
   });
 });
 
@@ -52,21 +58,28 @@ const BACKDROPS = {
   mica: { light: "rgb(238 238 240 / 86%)", dark: "rgb(30 30 34 / 86%)" },
 };
 
-test("the top address band leaves the window's own caption at the corner", async () => {
+test("the top address band draws the window's own buttons", async () => {
   await page.viewport(1100, 760);
   native.settings = { "ui.address-position": "top" };
+  native.captionFrames.length = 0;
   await paint();
   const screen = await render(Shell);
   const band = screen.container.querySelector<HTMLElement>(".stage-address");
   expect(band).not.toBeNull();
   const bandRect = band!.getBoundingClientRect();
   const formRect = band!.querySelector("form")!.getBoundingClientRect();
-  // Windows draws the window's buttons itself, in the column the band keeps
+  // The frame draws the window's buttons itself, in the column the band keeps
   // clear of the field: three 44px buttons and the paint's padding, 138px.
-  expect(band!.querySelectorAll(".window-button")).toHaveLength(0);
-  expect(Math.round(bandRect.height)).toBe(38);
-  expect(Math.round(formRect.left - bandRect.left)).toBe(8);
-  expect(Math.round(bandRect.right - formRect.right)).toBe(138);
+  const buttons = [...band!.querySelectorAll<HTMLElement>(".caption-buttons button")];
+  expect(buttons).toHaveLength(3);
+  expect(Math.round(bandRect.height)).toBe(46);
+  expect(Math.round(formRect.left - bandRect.left)).toBe(14);
+  expect(Math.round(bandRect.right - formRect.right)).toBe(146);
+  expect(Math.round(buttons[0]!.getBoundingClientRect().width)).toBe(44);
+  // The column runs on to the window's edge, 8px past the band's own end.
+  expect(Math.round(buttons[2]!.getBoundingClientRect().right - bandRect.right)).toBe(5);
+  // One caption: the native one stands down while the band draws the buttons.
+  await vi.waitFor(() => expect(native.captionFrames).toContain(true));
 });
 
 for (const [material, glass] of Object.entries(BACKDROPS))

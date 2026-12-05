@@ -13,6 +13,7 @@
   import { commands, type TabView } from "$shared/ipc/bindings";
   import { newTabImage } from "$session/newtab-background.svelte";
   import SkyLight from "./SkyLight.svelte";
+  import CaptionButtons from "./CaptionButtons.svelte";
   import RenderBoundary from "$shared/ui/RenderBoundary";
   import { loadClearSiteData, loadSettings } from "$features/settings";
   import { EssentialTile } from "$features/essentials";
@@ -638,6 +639,7 @@
     {#if addressAtTop && !inWork}
       <div class="stage-address" class:windows-caption={IS_WINDOWS} data-tauri-drag-region>
         <AddressField trailing={addressTrailing} />
+        {#if IS_WINDOWS}<CaptionButtons />{/if}
       </div>
     {/if}
     {#if browserPage.navigationFailed()}<div class="navigation-error" role="alert">
@@ -833,6 +835,7 @@
      the gap the neighbouring controls keep. 940px stops a short URL from
      owning the whole top band. */
   .stage-address {
+    position: relative;
     display: flex;
     flex: none;
     align-items: center;
@@ -840,17 +843,29 @@
     padding-inline: 14px;
   }
 
-  /* Windows draws the window's own buttons in the band's right end, as the
-     caption it already keeps there: three 44px buttons and their padding,
-     the 138px `windows_caption_paint.rs` lays out. Keep that column clear,
-     with 8px more than the buttons themselves need.
+  /* The window's own buttons sit in the band's right end: three 44px buttons
+     and their padding, the 138px `windows_caption_paint.rs` lays out, with
+     8px more beside them. Keep that column clear of the field.
      The band also takes the shell's own 8px padding above it, so the field is
      centred between the window's edge and the page (7px above and below)
-     instead of sitting 8px high; the caption is centred in the same strip. */
+     instead of sitting 8px high; the buttons keep the same 7px. */
   .stage-address.windows-caption {
     height: 46px;
     margin-block-start: -8px;
     padding-inline-end: 146px;
+  }
+
+  /* The buttons run past the band's end to the window's edge, where the
+     native caption kept them: the band ends 8px inside the shell, and the
+     column is the paint's own 138px wide. */
+  .stage-address > :global(.caption-buttons) {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: -8px;
+    display: flex;
+    align-items: center;
+    inline-size: 138px;
+    padding-inline: 3px;
   }
 
   /* Work draws no address band, but the pinned caption still keeps that

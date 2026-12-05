@@ -534,6 +534,11 @@ export const commands = {
 	uiInfo: () => __TAURI_INVOKE<UiInfo>("ui_info"),
 	uiReady: () => __TAURI_INVOKE<boolean>("ui_ready"),
 	captionReplay: () => __TAURI_INVOKE<void>("caption_replay"),
+	/**
+	 *  The frame's band draws the window's own buttons, so the native caption
+	 *  stands down while the band is on screen.
+	 */
+	setCaptionFrame: (drawn: boolean) => __TAURI_INVOKE<void>("set_caption_frame", { drawn }),
 	menuPopup: (x: number | null, y: number | null) => __TAURI_INVOKE<boolean>("menu_popup", { x, y }),
 	addMenuPopup: (x: number | null, y: number | null, canSplit: boolean) => __TAURI_INVOKE<boolean>("add_menu_popup", { x, y, canSplit }),
 	tabMenuPopup: (id: string, x: number | null, y: number | null, context: TabMenuContext) => __TAURI_INVOKE<boolean>("tab_menu_popup", { id, x, y, context }),

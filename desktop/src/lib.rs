@@ -2180,6 +2180,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ui_info,
             ui_ready,
             caption_replay,
+            set_caption_frame,
             menu_popup,
             add_menu_popup,
             tab_menu_popup,
@@ -4935,6 +4936,19 @@ fn caption_replay(caller: WebviewWindow) {
     if authorize(&caller, CallerPolicy::Main, "caption_replay") {
         #[cfg(target_os = "windows")]
         platform::imp::replay_caption(&caller);
+    }
+}
+
+/// The frame's band draws the window's own buttons, so the native caption
+/// stands down while the band is on screen.
+#[tauri::command]
+#[specta::specta]
+fn set_caption_frame(caller: WebviewWindow, drawn: bool) {
+    if authorize(&caller, CallerPolicy::Main, "set_caption_frame") {
+        #[cfg(target_os = "windows")]
+        platform::imp::set_caption_frame(&caller, drawn);
+        #[cfg(not(target_os = "windows"))]
+        let _ = drawn;
     }
 }
 

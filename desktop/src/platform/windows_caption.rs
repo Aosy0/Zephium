@@ -74,6 +74,9 @@ pub enum Suppression {
     Content = 1,
     /// The person made the window itself fullscreen.
     Window = 2,
+    /// The frame draws the buttons in its own band, so the caption stands
+    /// down rather than hover and press beside them.
+    Frame = 4,
 }
 struct State {
     // The chrome told when the caption comes and goes.
@@ -2321,6 +2324,7 @@ mod tests {
     #[test]
     fn the_caption_is_suppressed_until_every_holder_lets_go() {
         let (content, window) = (Suppression::Content as u8, Suppression::Window as u8);
+        let frame = Suppression::Frame as u8;
         assert_eq!(apply_suppression(0, content, true), (content, false));
         assert_eq!(
             apply_suppression(content, window, true),
@@ -2334,6 +2338,14 @@ mod tests {
         assert_eq!(apply_suppression(window, window, false), (0, true));
         assert_eq!(apply_suppression(0, window, false), (0, false));
         assert_eq!(apply_suppression(content, content, true), (content, false));
+        // The frame's band holds the caption down on its own, and one other
+        // holder letting go does not lift it.
+        assert_eq!(apply_suppression(0, frame, true), (frame, false));
+        assert_eq!(apply_suppression(frame, frame, false), (0, true));
+        assert_eq!(
+            apply_suppression(content | frame, frame, false),
+            (content, false)
+        );
     }
     #[test]
     fn a_held_reveal_waits_for_the_pointer_to_leave_the_drag_rectangle() {

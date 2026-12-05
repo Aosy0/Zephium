@@ -543,6 +543,12 @@ pub fn set_caption_window_fullscreen(window: &WebviewWindow, fullscreen: bool) {
     caption::set_suppressed(window, caption::Suppression::Window, fullscreen);
 }
 
+/// Keeps the caption out of the band where the frame draws the window's own
+/// buttons itself.
+pub fn set_caption_frame(window: &WebviewWindow, drawn: bool) {
+    caption::set_suppressed(window, caption::Suppression::Frame, drawn);
+}
+
 /// Whether a revealed caption moves the page down, or stands over it.
 pub fn set_caption_shift(app: &tauri::AppHandle, enabled: bool) {
     let handle = app.clone();
