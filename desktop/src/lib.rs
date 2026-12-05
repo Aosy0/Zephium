@@ -4112,9 +4112,12 @@ pub(crate) fn app_setting(key: &str) -> Option<String> {
 #[cfg(target_os = "windows")]
 fn caption_top(address_at_top: bool) -> f64 {
     if address_at_top {
-        let band = zephium_core::layout::ADDRESS_BAR_HEIGHT;
-        zephium_core::layout::Metrics::default().padding
-            + (band - crate::platform::windows::caption_height()) / 2.0
+        // The frame pulls the band up over the shell's own padding, so the
+        // strip the person sees runs from the window's edge to the page:
+        // centre the caption in that whole strip, not in the field's row of it.
+        let strip = zephium_core::layout::Metrics::default().padding
+            + zephium_core::layout::ADDRESS_BAR_HEIGHT;
+        (strip - crate::platform::windows::caption_height()) / 2.0
     } else {
         0.0
     }

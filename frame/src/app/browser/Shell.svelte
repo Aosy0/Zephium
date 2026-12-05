@@ -843,8 +843,13 @@
   /* Windows draws the window's own buttons in the band's right end, as the
      caption it already keeps there: three 44px buttons and their padding,
      the 138px `windows_caption_paint.rs` lays out. Keep that column clear,
-     with 8px more than the buttons themselves need. */
+     with 8px more than the buttons themselves need.
+     The band also takes the shell's own 8px padding above it, so the field is
+     centred between the window's edge and the page (7px above and below)
+     instead of sitting 8px high; the caption is centred in the same strip. */
   .stage-address.windows-caption {
+    height: 46px;
+    margin-block-start: -8px;
     padding-inline-end: 146px;
   }
 
