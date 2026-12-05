@@ -828,21 +828,24 @@
     min-height: 0;
   }
 
-  /* The field spans the page's own column: the same 8px gutter the stage
-     adds inside the window's padding. */
+  /* The field keeps a gutter of its own instead of filling the band: the
+     empty strip beside it is the window's drag handle and the gap the
+     neighbouring controls keep. 940px stops a short URL from owning the
+     whole top band. */
   .stage-address {
     display: flex;
     flex: none;
     align-items: center;
     height: 38px;
-    padding-inline: 8px;
+    padding-inline: 14px;
   }
 
   /* Windows draws the window's own buttons in the band's right end, as the
      caption it already keeps there: three 44px buttons and their padding,
-     the 138px `windows_caption_paint.rs` lays out. Keep that column clear. */
+     the 138px `windows_caption_paint.rs` lays out. Keep that column clear,
+     with 8px more than the buttons themselves need. */
   .stage-address.windows-caption {
-    padding-inline-end: 138px;
+    padding-inline-end: 146px;
   }
 
   /* Work draws no address band, but the pinned caption still keeps that
@@ -852,7 +855,8 @@
   }
 
   .stage-address > :global(form) {
-    flex: 1;
+    flex: 0 1 auto;
+    width: min(100%, 940px);
     min-width: 0;
     padding-bottom: 0;
   }
