@@ -48,7 +48,6 @@
 
   import { onDestroy, onMount, tick } from "svelte";
   import Button from "$shared/ui/Button";
-  import WindowControls from "$shared/ui/WindowControls";
   import { events } from "$shared/ipc/native-events";
   import { askSettings, handleNativeSection } from "$features/settings";
   import * as m from "$shared/i18n/messages";
@@ -635,11 +634,10 @@
           />{/snippet}</LazyView
       >{/snippet}</Sidebar
   >
-  <div class="stage-column">
+  <div class="stage-column" class:windows-caption={IS_WINDOWS && addressAtTop}>
     {#if addressAtTop && !inWork}
-      <div class="stage-address" data-tauri-drag-region>
+      <div class="stage-address" class:windows-caption={IS_WINDOWS} data-tauri-drag-region>
         <AddressField trailing={addressTrailing} />
-        {#if IS_WINDOWS}<WindowControls />{/if}
       </div>
     {/if}
     {#if browserPage.navigationFailed()}<div class="navigation-error" role="alert">
@@ -836,14 +834,27 @@
     display: flex;
     flex: none;
     align-items: center;
-    gap: 8px;
-    height: 44px;
-    padding-inline-start: 8px;
+    height: 38px;
+    padding-inline: 8px;
+  }
+
+  /* Windows draws the window's own buttons in the band's right end, as the
+     caption it already keeps there: three 44px buttons and their padding,
+     the 138px `windows_caption_paint.rs` lays out. Keep that column clear. */
+  .stage-address.windows-caption {
+    padding-inline-end: 138px;
+  }
+
+  /* Work draws no address band, but the pinned caption still keeps that
+     column; keep its own top row clear of the buttons. */
+  .stage-column.windows-caption :global(.canvas-top) {
+    padding-inline-end: 138px;
   }
 
   .stage-address > :global(form) {
     flex: 1;
     min-width: 0;
+    padding-bottom: 0;
   }
 
   .rail-search {

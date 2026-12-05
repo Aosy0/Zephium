@@ -4106,12 +4106,15 @@ pub(crate) fn app_setting(key: &str) -> Option<String> {
     APP_STORE.get().and_then(|store| store.app_setting(key))
 }
 
-/// Where a revealed caption stands when the address field is placed above the
-/// page: below the window gutter and the field itself, so neither is covered.
+/// Where the caption stands when the address field is placed above the page:
+/// inside that band, centred on the caption's own height. Zero leaves it at
+/// the window's top edge, for the sidebar arrangement.
 #[cfg(target_os = "windows")]
 fn caption_top(address_at_top: bool) -> f64 {
     if address_at_top {
-        zephium_core::layout::Metrics::default().padding + zephium_core::layout::ADDRESS_BAR_HEIGHT
+        let band = zephium_core::layout::ADDRESS_BAR_HEIGHT;
+        zephium_core::layout::Metrics::default().padding
+            + (band - crate::platform::windows::caption_height()) / 2.0
     } else {
         0.0
     }

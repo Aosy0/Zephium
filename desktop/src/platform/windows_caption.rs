@@ -335,14 +335,29 @@ pub fn set_shift_enabled(window: &WebviewWindow, enabled: bool) {
     }
 }
 
-/// Keeps a revealed caption below the band the frame reserves at the top,
-/// for an address field placed above the page. Runs on the window's UI thread.
+/// The caption's own height in logical pixels, so the chrome above the page
+/// can place it inside the band the frame reserves.
+pub fn height() -> f64 {
+    paint::HEIGHT
+}
+
+/// Keeps the caption where the frame puts it for an address field above the
+/// page: in that band it stands from the start, instead of waiting for the
+/// pointer. Runs on the window's UI thread.
 pub fn set_top(window: &WebviewWindow, top: f64) {
     // SAFETY: see state_of.
     unsafe {
         if let Some(state) = state_of(window) {
             if (*state).top != top {
                 (*state).top = top;
+                if top <= 0.0 {
+                    // Back in the sidebar the caption waits for the page's top
+                    // again, so it withdraws here without a fade.
+                    (*state).expanded = false;
+                    (*state).opacity = 0;
+                    stop_motion(state);
+                    announce(state, false, 0);
+                }
                 layout(state);
             }
         }
@@ -523,6 +538,15 @@ fn reveal_band(shift: bool, opacity: u8, height: i32) -> (i32, i32) {
     };
     (displacement, shown)
 }
+
+/// Whether the caption stands in the band the frame keeps above the page for
+/// an address field. The band is reserved only then, so the caption's own
+/// place says it, and it need not wait for the pointer.
+fn pinned(p: *mut State) -> bool {
+    // SAFETY: callers hold this module's own live state on the UI thread.
+    unsafe { (*p).top > 0.0 }
+}
+
 unsafe fn layout(p: *mut State) {
     if (*p).laying_out {
         return;
@@ -565,16 +589,29 @@ unsafe fn layout(p: *mut State) {
         stop_motion(p);
         let _ = KillTimer(Some((*p).strip), HIDE);
         announce(p, false, 0);
+    } else if pinned(p) {
+        // The band above the page is the caption's own place: it stands there
+        // from the start, so it neither waits for the pointer nor fades away
+        // from the window's own buttons.
+        (*p).expanded = true;
+        (*p).opacity = 255;
+        stop_motion(p);
+        announce(p, false, 0);
     }
-    let (displacement, shown) = reveal_band((*p).shift, (*p).opacity, height);
+    let pin = pinned(p);
+    let (displacement, shown) = if pin {
+        (0, height)
+    } else {
+        reveal_band((*p).shift, (*p).opacity, height)
+    };
     zephium_engine::set_window_caption_offset(
         owner.0 as isize,
-        if (*p).page_left.is_some() {
+        if !pin && (*p).page_left.is_some() {
             displacement as f64 / scale
         } else {
             0.0
         },
-        (*p).page_left.is_some() && (*p).opacity > 0 && (*p).opacity < 255,
+        !pin && (*p).page_left.is_some() && (*p).opacity > 0 && (*p).opacity < 255,
     );
     let geometry = (origin.x, origin.y + top, rect.right, left, shown, dpi);
     if (*p).geometry != Some(geometry) {
@@ -589,10 +626,22 @@ unsafe fn layout(p: *mut State) {
             height.max(reveal_height),
             SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER,
         );
-        let region = CreateRectRgn(0, 0, rect.right.max(1), reveal_height);
-        let band = CreateRectRgn(left, 0, rect.right.max(1), shown);
-        let _ = CombineRgn(Some(region), Some(region), Some(band), RGN_OR);
-        let _ = DeleteObject(band.into());
+        let region = if pin {
+            // The band belongs to the page and the field the frame draws in
+            // it: only the caption's own column takes input.
+            CreateRectRgn(
+                (rect.right - controls_width).max(0),
+                0,
+                rect.right.max(1),
+                height,
+            )
+        } else {
+            let region = CreateRectRgn(0, 0, rect.right.max(1), reveal_height);
+            let band = CreateRectRgn(left, 0, rect.right.max(1), shown);
+            let _ = CombineRgn(Some(region), Some(region), Some(band), RGN_OR);
+            let _ = DeleteObject(band.into());
+            region
+        };
         // Where the controls stand is theirs while they are out or on their
         // way. Away, the corner beneath belongs to the page: its own menu or
         // New Tab's settings is reached and hovered there, not the caption.
@@ -787,6 +836,11 @@ unsafe fn transition(p: *mut State, expanded: bool) {
     transition_in(p, expanded, animates());
 }
 unsafe fn transition_in(p: *mut State, expanded: bool, animate: bool) {
+    if !expanded && pinned(p) {
+        // The band houses the caption: the pointer leaving it, or the window,
+        // does not withdraw the window's own buttons.
+        return;
+    }
     let target = if expanded { 255 } else { 0 };
     if (*p).expanded == expanded {
         if !animate && (*p).opacity != target {

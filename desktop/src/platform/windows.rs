@@ -1,5 +1,6 @@
 #[path = "windows_caption.rs"]
 mod caption;
+pub(crate) use caption::height as caption_height;
 pub(crate) use caption::replay as replay_caption;
 #[path = "windows_menus.rs"]
 mod menus;
@@ -552,8 +553,9 @@ pub fn set_caption_shift(app: &tauri::AppHandle, enabled: bool) {
     });
 }
 
-/// How far below the window's top a revealed caption stands, so it does not
-/// cover an address field the frame placed there. Logical pixels.
+/// Where the caption stands: in the band the frame keeps for an address field
+/// above the page it stays there, instead of waiting for the pointer; zero
+/// returns it to the window's top edge. Logical pixels.
 pub fn set_caption_top(app: &tauri::AppHandle, top: f64) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
