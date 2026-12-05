@@ -35,6 +35,9 @@ export default defineConfig({
           exclude: ["**/*.component.test.ts"],
           restoreMocks: true,
           unstubGlobals: true,
+          // The architecture suite builds ESLint on its first test, which
+          // takes about 4.8s: the 5s default left no room on a cold runner.
+          testTimeout: 30_000,
         },
       },
       {
