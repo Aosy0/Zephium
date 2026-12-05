@@ -65,15 +65,9 @@ impl Shell {
             return;
         };
         if window.active != Some(previous) {
-            let (id, active) = (window.id, window.active);
-            if tab_previews::CAPTURES_ONLY_ON_SCREEN {
-                // The tab left is hidden by now; the one switched to is not.
-                if let Some(active) = active {
-                    self.queue_tab_preview(id, active, true);
-                }
-            } else {
-                self.queue_tab_preview(id, previous, false);
-            }
+            // This runs before the layout that hides the tab being left, and
+            // WebView2 captures only a view on screen: take that one now.
+            self.queue_tab_preview(window.id, previous, false);
             self.capture_tab_preview();
         }
     }
