@@ -32,9 +32,10 @@ test("the current page's plate travels to the page chosen next", async () => {
   const glides = screen.container.querySelectorAll<HTMLElement>(".selection-glide");
   expect(glides).toHaveLength(1);
   expect(next.getAttribute("aria-current")).toBe("page");
-  expect(next.hasAttribute("data-gliding")).toBe(true);
+  // The page chosen is lit at once; the plate only carries the eye there.
+  expect(getComputedStyle(next).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
   await expect.poll(() => glides[0]!.isConnected, { timeout: 2000 }).toBe(false);
-  expect(next.hasAttribute("data-gliding")).toBe(false);
+  expect(getComputedStyle(next).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
 });
 
 test("the identity card opens Account and holds the plate while it is current", async () => {

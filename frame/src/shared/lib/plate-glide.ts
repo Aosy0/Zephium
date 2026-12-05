@@ -5,8 +5,8 @@ import { duration, easing, reducedMotion } from "./motion";
  * from one item and appearing on another — the current tab, the current
  * settings page, any list where one thing is the current one. One element
  * moves, on its own layer, inside the list's `data-glide-host` so labels and
- * marks stay drawn above it; the items involved simply stop painting their
- * own plate while it is in flight.
+ * marks stay drawn above it; the row it leaves stops painting its own plate
+ * as the selection moves, and the row it reaches is lit at once.
  *
  * Items name the element that paints their plate with `data-plate`, and a
  * scrolling list names itself `data-glide-scroller`, so a plate never flies
@@ -42,10 +42,6 @@ function land() {
   if (!flight) return;
   const { plate, target } = flight;
   flight = null;
-  // Hand the plate back without the row's own fade replaying underneath it.
-  target.style.transition = "none";
-  delete target.dataset.gliding;
-  void target.offsetWidth;
   target.style.transition = "";
   plate.remove();
 }
@@ -144,12 +140,11 @@ export function playTo(origin: Origin | null, target: HTMLElement | null) {
   });
   plate.append(fill);
   host.prepend(plate);
-  target.dataset.gliding = "";
   flight = { plate, target };
 
-  // It answers the click at once and is there in about a quarter of a
-  // second; a longer journey adds a little, never enough to lag the page.
-  const time = duration("base") + 40 + Math.min(distance, 400) * 0.1;
+  // The destination is already lit; the flight only carries the eye, and is
+  // done before the click's own fade would have been.
+  const time = duration("fast") + Math.min(distance, 400) * 0.1;
   const travel = plate.animate(
     [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }],
     { duration: time, easing: easing("snap") },

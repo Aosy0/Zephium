@@ -61,12 +61,11 @@ test("the current tab's plate travels to the next one and hands itself back", as
   const glide = document.querySelector<HTMLElement>(".selection-glide");
   expect(glide).not.toBeNull();
   expect(glide!.getAnimations().length).toBeGreaterThan(0);
-  // The destination does not paint a second plate under the travelling one.
-  expect(row("d").hasAttribute("data-gliding")).toBe(true);
-  expect(getComputedStyle(row("d")).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+  // The destination lights at once; the plate only carries the eye there.
+  expect(row("d").hasAttribute("data-gliding")).toBe(false);
+  expect(getComputedStyle(row("d")).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
 
   await expect.poll(() => glide!.isConnected, { timeout: 2000 }).toBe(false);
-  expect(row("d").hasAttribute("data-gliding")).toBe(false);
   expect(getComputedStyle(row("d")).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
 });
 
@@ -80,8 +79,8 @@ test("a second change mid-flight carries on from where the plate has got to", as
   select("d");
   select("b");
   expect(document.querySelectorAll(".selection-glide")).toHaveLength(1);
-  expect(row("d").hasAttribute("data-gliding")).toBe(false);
-  expect(row("b").hasAttribute("data-gliding")).toBe(true);
+  expect(row("d").dataset.selected).toBe("false");
+  expect(getComputedStyle(row("b")).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
 });
 
 test("the current tab's plate never crosses from one space's list to another's", async () => {
