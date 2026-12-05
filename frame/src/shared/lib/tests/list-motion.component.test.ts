@@ -121,6 +121,20 @@ test("a list replaced wholesale arrives without ceremony", async () => {
   for (const element of container.children) expect(element.getAnimations()).toHaveLength(0);
 });
 
+test("a list past its editing size settles in place", async () => {
+  const keys = Array.from({ length: 201 }, (_, index) => `k${index}`);
+  const container = list(keys);
+  const motion = new ListMotion();
+  motion.capture(container);
+  container.prepend(byKey(container, "k200"));
+  motion.play(container);
+  await microtask();
+
+  // A thousand rows measured twice per change costs more than the motion is
+  // worth; nothing here travels.
+  for (const element of container.children) expect(element.getAnimations()).toHaveLength(0);
+});
+
 test("reduced motion changes the list and animates nothing", async () => {
   document.documentElement.dataset.reduceMotion = "true";
   const container = list(["a", "b", "c"]);
