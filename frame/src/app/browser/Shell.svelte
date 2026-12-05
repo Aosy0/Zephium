@@ -828,10 +828,10 @@
     min-height: 0;
   }
 
-  /* The field keeps a gutter of its own instead of filling the band: the
-     empty strip beside it is the window's drag handle and the gap the
-     neighbouring controls keep. 940px stops a short URL from owning the
-     whole top band. */
+  /* The field sits centred in the band, with a gutter of its own instead of
+     filling it: the empty strips beside it are the window's drag handles and
+     the gap the neighbouring controls keep. 940px stops a short URL from
+     owning the whole top band. */
   .stage-address {
     display: flex;
     flex: none;
@@ -858,6 +858,7 @@
     flex: 0 1 auto;
     width: min(100%, 940px);
     min-width: 0;
+    margin-inline: auto;
     padding-bottom: 0;
   }
 
