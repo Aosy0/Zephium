@@ -23,7 +23,6 @@
   import { preferences } from "$domain/preferences";
   import * as find from "../lib/find.svelte";
   import { flushSync, untrack, type Snippet } from "svelte";
-  import { duration, easing, reducedMotion } from "$shared/lib/motion";
   import { isComposing } from "$shared/lib/keyboard";
   import {
     addressSecurity,
@@ -211,52 +210,15 @@
   function beginEditing() {
     // Keep the resting chrome quiet while preserving the complete location
     // when the user explicitly enters edit mode.
-    const from = textStart();
     draft = editingAddress(failedUrl ?? activeUrl) || value;
     editing = true;
     flushSync();
     input.select();
-    slide(from);
   }
 
   function endEditing() {
-    const from = textStart();
     editing = false;
     flushSync();
-    slide(from);
-  }
-
-  let ruler: CanvasRenderingContext2D | null = null;
-
-  /** Where the text visibly begins inside the input, in its current shape. */
-  function textStart(): number {
-    const style = getComputedStyle(input);
-    ruler ??= document.createElement("canvas").getContext("2d");
-    if (!ruler) return 0;
-    ruler.font = style.font;
-    const text = input.value || input.placeholder;
-    const width = ruler.measureText(text).width;
-    const start = Number.parseFloat(style.paddingInlineStart) || 0;
-    const end = Number.parseFloat(style.paddingInlineEnd) || 0;
-    const room = input.clientWidth - start - end;
-    return style.textAlign === "center" ? start + Math.max(0, (room - width) / 2) : start;
-  }
-
-  // Entering and leaving the field is one line of text moving between its
-  // resting place, centred, and its working place at the start. The text is
-  // swapped at the same moment — the host for the whole address — so it
-  // travels half-lit and brightens as it lands. Transform only; the clip
-  // around the input keeps it inside the field while it moves.
-  function slide(from: number) {
-    const offset = from - textStart();
-    if (Math.abs(offset) < 1 || reducedMotion()) return;
-    input.animate(
-      [
-        { transform: `translateX(${offset}px)`, opacity: 0.5 },
-        { transform: "none", opacity: 1 },
-      ],
-      { duration: duration("slow"), easing: easing("emphasized") },
-    );
   }
 
   // Editing ends wherever attention goes next: a press anywhere else in the
@@ -311,7 +273,7 @@
     bind:clientWidth={fieldWidth}
     style:--address-width={fieldWidth ? `${fieldWidth}px` : undefined}
     class:shadow-[inset_0_0_0_1px_var(--color-danger)]={failed}
-    class="address-field h-[34px] items-center gap-2 rounded-row bg-address ps-2.5 pe-1 shadow-[var(--shadow-tile)] transition-[background-color,box-shadow] duration-[var(--motion-fast)] ease-[var(--ease-out)] [--address-centering:20px] focus-within:bg-address-hover focus-within:shadow-[var(--shadow-field-focus)] hover:bg-address-hover"
+    class="address-field h-[32px] items-center gap-2 rounded-row bg-address ps-2.5 pe-1 shadow-[var(--shadow-tile)] transition-[background-color,box-shadow] duration-[var(--motion-fast)] ease-[var(--ease-out)] focus-within:bg-address-hover focus-within:shadow-[var(--shadow-field-focus)] hover:bg-address-hover"
   >
     {#if !compact && activeCapture && !editing}
       <CaptureControl
@@ -325,17 +287,13 @@
     {/if}
 
     <!--
-      Resting, the text centres on the field rather than on the input. The
-      trailing tray takes 26px and the field's own gutters differ by 6px, so
-      the input's centre sits 10px left of the field's; padding twice that on
-      the leading edge puts it back. Editing drops the padding and returns to
-      the start, where a long URL has to begin.
+      The address reads from its start, resting or editing: a URL is read by
+      its scheme and host, so a value too long to fit loses its tail rather
+      than the site that owns it.
     -->
     <span class="address-clip">
       <!-- Stays mounted and correct while find borrows the field: native
-           verifies the page's address through it before showing the page.
-           At rest a host too long to fit loses its start, not its end, so
-           the site that owns it stays visible: right-to-left only clips. -->
+           verifies the page's address through it before showing the page. -->
       <input
         bind:this={input}
         class:sr-only={finding}
@@ -376,9 +334,6 @@
         aria-describedby={failed ? "address-error" : undefined}
         onfocus={beginEditing}
         onblur={endEditing}
-        style:text-align={editing ? "start" : "center"}
-        style:direction={editing ? null : "rtl"}
-        style:padding-left={editing ? "0" : "var(--address-centering)"}
         class="min-w-0 flex-1 bg-transparent text-[13.5px] text-ellipsis text-label-secondary outline-none placeholder:text-faint focus:text-text"
       />
       {#if finding}
