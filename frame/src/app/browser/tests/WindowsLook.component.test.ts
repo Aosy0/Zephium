@@ -12,11 +12,14 @@ import { paint, settle, shot, wallpaper } from "./look-bench";
 const native = vi.hoisted(() => ({
   settings: {} as Record<string, string>,
   captionFrames: [] as boolean[],
+  zoomed: false,
+  focused: true,
 }));
 vi.mock("$shared/platform", () => ({ IS_MAC: false, IS_WINDOWS: true }));
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
-    isMaximized: async () => false,
+    isMaximized: async () => native.zoomed,
+    isFocused: async () => native.focused,
     onResized: async () => () => {},
     onFocusChanged: async () => () => {},
     minimize: async () => {},
@@ -43,11 +46,29 @@ vi.mock("$shared/ipc/bindings", async () => {
 });
 
 afterEach(() => {
+  native.zoomed = false;
+  native.focused = true;
   favicons.dispose();
   surface.dispose();
   tabs.dispose();
   preferences.dispose();
   document.getElementById("wallpaper")?.remove();
+});
+
+test("the band offers the restore glyph while the window is zoomed", async () => {
+  await page.viewport(1100, 760);
+  native.settings = { "ui.address-position": "top" };
+  native.zoomed = true;
+  await paint();
+  const screen = await render(Shell);
+  const middle = screen.container.querySelector<HTMLElement>(
+    ".caption-buttons button:nth-child(2)",
+  );
+  expect(middle).not.toBeNull();
+  // The native paint draws the restore glyph as a front square plus the back
+  // square's top and right edges; a zoomed window must ask for it.
+  await vi.waitFor(() => expect(middle!.querySelectorAll("path")).toHaveLength(1));
+  expect(middle!.querySelectorAll("rect")).toHaveLength(1);
 });
 
 // Windows acrylic without our layer is the system's own milky frost; Mica Alt
