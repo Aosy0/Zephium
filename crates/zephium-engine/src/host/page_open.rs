@@ -349,7 +349,7 @@ pub(super) fn filter_windows_context_menu(
     let admitted = navigation.matches_activity(activity)
         && windows_context_foreground(permit, presented, controller);
     if admitted {
-        add_windows_search_menu(sink, source, controller, args);
+        add_windows_search_menu(permit, sink, source, controller, args);
     }
     admitted
 }
@@ -359,6 +359,7 @@ pub(super) fn filter_windows_context_menu(
 /// normal tab; it does not navigate this page or synthesize a popup.
 #[cfg(target_os = "windows")]
 fn add_windows_search_menu(
+    permit: &EventPermit,
     sink: &super::permits::Sink,
     source: ItemId,
     controller: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller,
@@ -394,13 +395,11 @@ fn add_windows_search_menu(
     }) else {
         return false;
     };
+    let view = permit.clone();
     let sink = sink.clone();
     let handler =
         webview2_com::CustomItemSelectedEventHandler::create(Box::new(move |_item, _| {
-            sink.emit(EngineEvent::NewWindowRequested {
-                id: source,
-                url: url.clone(),
-            });
+            emit_search_request(&view, &sink, source, url.clone());
             Ok(())
         }));
     let mut token = 0i64;
@@ -415,6 +414,19 @@ fn add_windows_search_menu(
         return false;
     }
     unsafe { items.InsertValueAtIndex(count, &item) }.is_ok()
+}
+
+/// A menu click is an item event: the ingress admits it only against the
+/// view token still bound to this tab. Emitting it globally would be dropped
+/// before the shell ever saw the request.
+#[cfg(any(target_os = "windows", test))]
+fn emit_search_request(
+    permit: &EventPermit,
+    sink: &super::permits::Sink,
+    source: ItemId,
+    url: String,
+) {
+    permit.emit(sink, EngineEvent::NewWindowRequested { id: source, url });
 }
 
 #[cfg(target_os = "windows")]
@@ -510,6 +522,35 @@ mod tests {
         ] {
             assert!(!windows_menu_item_allowed(name));
         }
+    }
+
+    #[test]
+    fn search_click_keeps_the_view_token_so_the_host_admits_it() {
+        use std::sync::atomic::AtomicBool;
+        use std::sync::{Arc, Mutex};
+        let token = Arc::new(AtomicBool::new(true));
+        let permit = EventPermit::bound(&token);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let record = seen.clone();
+        let sink = super::super::permits::Sink::new(Arc::new(move |ingress| {
+            record.lock().unwrap().push(ingress);
+        }));
+        emit_search_request(
+            &permit,
+            &sink,
+            ItemId::generate(),
+            "https://www.google.com/search?q=rust".to_owned(),
+        );
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert!(matches!(
+            seen[0].event,
+            EngineEvent::NewWindowRequested { .. }
+        ));
+        assert!(seen[0]
+            .item_token
+            .as_ref()
+            .is_some_and(|seen| Arc::ptr_eq(seen, &token)));
     }
 
     #[test]
