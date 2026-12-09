@@ -67,13 +67,18 @@ impl Shell {
         self.drop_divider();
         let mut native = self.apply(effects);
         self.schedule_persist();
+        // Chrome learns the chosen tab before the page can appear. The layout
+        // turn that reveals a page is queued to the main loop immediately;
+        // emitting the tab projection first is what keeps the highlight from
+        // trailing the visible page by a frame, and mounts a New Tab's search
+        // box at the same time rather than one native hop behind it.
+        self.project_items();
         // Visibility has to land before dormancy. WebView2 only accepts a
         // suspend request for an already-hidden controller; recording the
         // request first would permanently lose the transition.
         native.record(self.relayout());
         self.maintain_views();
         self.reconcile_recent_tabs();
-        self.project_items();
         self.project_private_if_changed();
         self.project_recently_closed_if_changed();
         self.project_browser_page_if_changed();
