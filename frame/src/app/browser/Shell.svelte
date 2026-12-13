@@ -18,6 +18,7 @@
   import { loadClearSiteData, loadSettings } from "$features/settings";
   import { EssentialTile } from "$features/essentials";
   import {
+    ActiveDownloadRequest,
     AddressField,
     SiteDetails,
     SiteHead,
@@ -41,7 +42,7 @@
   import { selectionGlide } from "$features/tabs";
   import * as tabDrag from "$session/tab-drag.svelte";
   import { requestTab } from "$session/work-tab.svelte";
-  import { expanded as sidebarWidth, expandBriefly } from "$session/sidebar-mode.svelte";
+  import { expanded as sidebarWidth, expandBriefly, isCompact } from "$session/sidebar-mode.svelte";
   import { uiCommands as ui } from "$domain/ui-commands";
   import { untrack, type Component, type Snippet } from "svelte";
   import { clearRequest } from "$domain/site-data";
@@ -254,6 +255,10 @@
   // Work keeps its own column wherever the field is: its pages fill the window.
   const addressAtTop = $derived(preferences.value("ui.address-position") === "top");
   const addressInSidebar = $derived(!addressAtTop || inWork);
+  // With the field above the page, a download card under it would fall under
+  // the native page view; the sidebar column asks instead, while it is a
+  // full column beside the rail.
+  const downloadInSidebar = $derived(addressAtTop && !inWork && !isCompact() && !besideRail);
   let incognito = $derived(tabs.profile()?.kind === "incognito");
   // The column's body settles in only when the environment changes, never on launch.
   let modeSwitched = $state(false);
@@ -528,6 +533,7 @@
             {#if addressInSidebar}<AddressField {compact} trailing={addressTrailing} />{/if}
             <!-- Work floats its page over the whole window, sidebar included. -->
             {#if !inWork}<SidebarPagePermission />{/if}
+            {#if downloadInSidebar}<ActiveDownloadRequest />{/if}
 
             <HidingBar />
             {#if splitting}<div class="flex shrink-0 items-center gap-1 px-3 pb-1">
@@ -638,7 +644,7 @@
   <div class="stage-column" class:windows-caption={IS_WINDOWS && addressAtTop}>
     {#if addressAtTop && !inWork}
       <div class="stage-address" class:windows-caption={IS_WINDOWS} data-tauri-drag-region>
-        <AddressField trailing={addressTrailing} />
+        <AddressField trailing={addressTrailing} {downloadInSidebar} />
         {#if IS_WINDOWS}<CaptionButtons />{/if}
       </div>
     {/if}

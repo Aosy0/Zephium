@@ -64,7 +64,7 @@ afterEach(() => {
 });
 
 async function field(
-  props: { compact?: boolean } = {},
+  props: { compact?: boolean; downloadInSidebar?: boolean } = {},
   overrides: Partial<Parameters<typeof tabFixture>[0]> = {},
 ) {
   await tabs.init();
@@ -207,6 +207,44 @@ test("a page's link for another app asks before it opens", async () => {
   await expect.element(card.getByRole("checkbox")).not.toBeChecked();
   await card.getByRole("button", { name: "Cancel" }).click();
   expect(native.answer).toHaveBeenLastCalledWith(tab.id, 4, "dismiss");
+});
+
+test("a download question answered in the sidebar never renders under the field", async () => {
+  const { screen } = await field({ downloadInSidebar: true });
+  const tab = tabs.activeTab()!;
+  emitNativeEvent("tabChanged", {
+    ...tab,
+    projection_revision: stamp(),
+    page_request: {
+      kind: "download",
+      request: 3,
+      site: "files.example",
+      filename: "report.pdf",
+      allowed: false,
+      unclicked: false,
+    },
+    page_request_serial: 6,
+  });
+  const card = screen.getByRole("alertdialog");
+  await expect.element(card).toHaveTextContent("Allow downloads from files.example?");
+  // The one card stands outside the address form, where the sidebar shows it.
+  expect(screen.container.querySelectorAll('[role="alertdialog"]')).toHaveLength(1);
+  expect(card.element().closest("form")).toBeNull();
+  await card.getByRole("button", { name: "Allow" }).click();
+  expect(native.answer).toHaveBeenLastCalledWith(tab.id, 6, "allow");
+});
+
+test("the sidebar download answer leaves other requests under the field", async () => {
+  const { screen } = await field({ downloadInSidebar: true });
+  const tab = tabs.activeTab()!;
+  emitNativeEvent("tabChanged", {
+    ...tab,
+    projection_revision: stamp(),
+    page_request: { kind: "popup", host: "example.com", site: null },
+  });
+  const card = screen.getByRole("alertdialog");
+  await expect.element(card).toHaveTextContent("Pop-up blocked");
+  expect(card.element().closest("form")).not.toBeNull();
 });
 
 test("a page that stopped responding offers to wait or reload", async () => {
