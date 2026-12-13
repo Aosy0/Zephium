@@ -235,7 +235,7 @@ fn forged_runtime_ids_cannot_cross_the_focused_space_or_profile() {
 }
 
 #[test]
-fn linked_tab_shows_alone_and_split_group_survives() {
+fn selection_search_from_a_split_keeps_the_group_showing() {
     let (mut shell, engine, screen) = setup();
     shell.handle(Command::Bootstrap);
     let first = active_id(&screen);
@@ -255,12 +255,14 @@ fn linked_tab_shows_alone_and_split_group_survives() {
     });
     assert_eq!(engine.last_layout().len(), 2);
 
-    // page JS opens a link: the popup shows alone
+    // A selection search from a split member opens in the background: the
+    // group keeps showing and focus stays where it was.
     shell.handle(Command::Engine(EngineEvent::NewWindowRequested {
         id: second,
         url: "https://wikipedia.org/".into(),
     }));
-    assert_eq!(engine.last_layout().len(), 1);
+    assert_eq!(engine.last_layout().len(), 2);
+    assert_eq!(active_id(&screen), second);
 
     // returning to a member restores the whole group
     shell.handle(Command::Activate(first));
@@ -519,6 +521,77 @@ fn native_close_request_only_closes_an_owned_child() {
     }));
     assert!(shell.items.get(child).is_none());
     assert_eq!(active_id(&screen), source);
+}
+
+#[test]
+fn consecutive_background_tabs_keep_their_opening_order_behind_the_source() {
+    let (mut shell, _, screen) = setup();
+    shell.handle(Command::Bootstrap);
+    let source = active_id(&screen);
+    navigate_and_commit(&mut shell, source, "example.com");
+    let mut children = Vec::new();
+    for _ in 0..3 {
+        let child = ItemId::generate();
+        shell.handle(Command::Engine(EngineEvent::NativeTabOpened {
+            id: source,
+            child,
+            foreground: false,
+            adoption: zephium_core::ports::engine::NativeTabAdoption::new(|_| {}),
+        }));
+        children.push(child);
+    }
+    assert_eq!(active_id(&screen), source);
+    let space = shell.windows.focused().unwrap().space;
+    let roots = shell.items.roots(Placement::Space {
+        space,
+        section: SpaceSection::Today,
+    });
+    let mut expected = vec![source];
+    expected.extend(children);
+    assert_eq!(roots, expected);
+}
+
+#[test]
+fn selection_search_opens_in_background_behind_the_source_in_order() {
+    let (mut shell, engine, screen) = setup();
+    shell.handle(Command::Bootstrap);
+    let source = active_id(&screen);
+    navigate_and_commit(&mut shell, source, "example.com");
+    for query in ["zephium", "rust"] {
+        shell.handle(Command::Engine(EngineEvent::NewWindowRequested {
+            id: source,
+            url: format!("https://www.google.com/search?q={query}"),
+        }));
+    }
+    assert_eq!(
+        active_id(&screen),
+        source,
+        "a search result must not steal focus"
+    );
+    let space = shell.windows.focused().unwrap().space;
+    let roots = shell.items.roots(Placement::Space {
+        space,
+        section: SpaceSection::Today,
+    });
+    assert_eq!(roots.len(), 3);
+    assert_eq!(roots[0], source);
+    let calls = engine.calls();
+    assert!(
+        calls.iter().any(|call| call
+            == &format!(
+                "create {} https://www.google.com/search?q=zephium [default]",
+                roots[1]
+            )),
+        "{calls:?}"
+    );
+    assert!(
+        calls.iter().any(|call| call
+            == &format!(
+                "create {} https://www.google.com/search?q=rust [default]",
+                roots[2]
+            )),
+        "{calls:?}"
+    );
 }
 
 #[test]
