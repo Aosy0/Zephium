@@ -2699,6 +2699,7 @@ mod onboarding;
 mod operations;
 mod page_permissions;
 mod page_source;
+mod perf;
 mod persistence;
 mod presentation;
 mod private;
