@@ -65,13 +65,16 @@ impl Shell {
         // `commit` and remain draggable through path-based recomputation.
         self.capture_departed_tab_preview();
         self.drop_divider();
+        // Publish the post-mutation logical graph before any Create/Close
+        // effect reaches the native FIFO. This lets WebKit resolve a content
+        // script's tab without making discarded-tab enumeration create views,
+        // and lets the chrome render a switched/incoming page without waiting
+        // for WebView2 construction on the same main thread.
+        self.project_items();
         let mut native = self.apply(effects);
         self.schedule_persist();
-        // Chrome learns the chosen tab before the page can appear. The layout
-        // turn that reveals a page is queued to the main loop immediately;
-        // emitting the tab projection first is what keeps the highlight from
-        // trailing the visible page by a frame, and mounts a New Tab's search
-        // box at the same time rather than one native hop behind it.
+        // The apply pass can still reject effects (quarantine, blocker, stale
+        // navigation); mirror that final state if it changed anything.
         self.project_items();
         // Visibility has to land before dormancy. WebView2 only accepts a
         // suspend request for an already-hidden controller; recording the
