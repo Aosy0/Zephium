@@ -3617,6 +3617,7 @@
   "native_close_tab": "Close Tab",
   "native_close_other_tabs": "Close Other Tabs",
   "native_close_tabs_below": "Close Tabs Below",
+  "native_release_background_tab": "Release Background Tab",
   "native_mute_tab": "Mute Tab",
   "native_unmute_tab": "Unmute Tab",
   "native_stop_camera_and_microphone": "Stop Camera and Microphone",

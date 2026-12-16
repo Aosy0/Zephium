@@ -3572,6 +3572,7 @@
   "native_close_tab": "탭 닫기",
   "native_close_other_tabs": "다른 탭 닫기",
   "native_close_tabs_below": "아래 탭 닫기",
+  "native_release_background_tab": "백그라운드 탭 해제",
   "native_mute_tab": "탭 음소거",
   "native_unmute_tab": "탭 음소거 해제",
   "native_stop_camera_and_microphone": "카메라와 마이크 중지",

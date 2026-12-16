@@ -3572,6 +3572,7 @@
   "native_close_tab": "Fermer l'onglet",
   "native_close_other_tabs": "Fermer les autres onglets",
   "native_close_tabs_below": "Fermer les onglets en dessous",
+  "native_release_background_tab": "Libérer l’onglet en arrière-plan",
   "native_mute_tab": "Couper le son de l'onglet",
   "native_unmute_tab": "Réactiver le son de l'onglet",
   "native_stop_camera_and_microphone": "Arrêter la caméra et le micro",

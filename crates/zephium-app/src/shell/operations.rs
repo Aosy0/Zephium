@@ -176,6 +176,16 @@ impl Shell {
             TabAction::Bookmark => self.operation_bookmark_page(Some(id)),
             TabAction::CloseOthers => self.operation_close_around(id, false),
             TabAction::CloseBelow => self.operation_close_around(id, true),
+            TabAction::Discard => {
+                if self.request_discard(id) {
+                    operation_result(
+                        OperationOutcome::Deferred,
+                        OperationReason::NativeWorkPending,
+                    )
+                } else {
+                    operation_result(OperationOutcome::NoOp, OperationReason::StateUnchanged)
+                }
+            }
         }
     }
 

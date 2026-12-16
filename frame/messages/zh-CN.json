@@ -3572,6 +3572,7 @@
   "native_close_tab": "关闭标签页",
   "native_close_other_tabs": "关闭其他标签页",
   "native_close_tabs_below": "关闭下方的标签页",
+  "native_release_background_tab": "释放后台标签页",
   "native_mute_tab": "将标签页静音",
   "native_unmute_tab": "取消标签页静音",
   "native_stop_camera_and_microphone": "停止使用摄像头和麦克风",

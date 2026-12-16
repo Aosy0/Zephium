@@ -3572,6 +3572,7 @@
   "native_close_tab": "Chiudi scheda",
   "native_close_other_tabs": "Chiudi altre schede",
   "native_close_tabs_below": "Chiudi schede sottostanti",
+  "native_release_background_tab": "Rilascia scheda in background",
   "native_mute_tab": "Silenzia scheda",
   "native_unmute_tab": "Riattiva audio scheda",
   "native_stop_camera_and_microphone": "Interrompi fotocamera e microfono",

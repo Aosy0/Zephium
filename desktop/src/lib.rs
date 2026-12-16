@@ -4542,6 +4542,7 @@ fn execute_tab_menu_action(
         "bookmark" => dispatch_operation(app, &shell, tab_action(TabAction::Bookmark)),
         "closeOthers" => dispatch_operation(app, &shell, tab_action(TabAction::CloseOthers)),
         "closeBelow" => dispatch_operation(app, &shell, tab_action(TabAction::CloseBelow)),
+        "discard" => dispatch_operation(app, &shell, tab_action(TabAction::Discard)),
         "keep" => dispatch_operation(app, &shell, keep(true)),
         "stopCapture" => match capture {
             Some(navigation) => dispatch_operation(
@@ -6769,7 +6770,7 @@ const BOOKMARK_MENU_ACTION_IDS: [&str; 6] = [
     "bookmarkmenu.removeFolder",
 ];
 
-const TAB_MENU_ACTION_IDS: [&str; 14] = [
+const TAB_MENU_ACTION_IDS: [&str; 15] = [
     "tabmenu.reload",
     "tabmenu.duplicate",
     "tabmenu.copyLink",
@@ -6777,6 +6778,7 @@ const TAB_MENU_ACTION_IDS: [&str; 14] = [
     "tabmenu.keep",
     "tabmenu.unkeep",
     "tabmenu.split",
+    "tabmenu.discard",
     "tabmenu.close",
     "tabmenu.closeOthers",
     "tabmenu.closeBelow",
@@ -6785,7 +6787,8 @@ const TAB_MENU_ACTION_IDS: [&str; 14] = [
     "tabmenu.stopCapture",
     "tabmenu.clearSiteData",
 ];
-const TAB_MENU_CLEAR_SITE_DATA: usize = 13;
+const TAB_MENU_CLEAR_SITE_DATA: usize = 14;
+const TAB_MENU_DISCARD: usize = 7;
 
 /// What the tab menu can offer for the tab it opens on, as the sidebar sees
 /// it. Only availability: the shell checks every action again.
@@ -6794,6 +6797,8 @@ struct TabMenuContext {
     /// A web page is loaded, so it can be copied, duplicated or bookmarked.
     page: bool,
     can_split: bool,
+    /// A background web page still has a live view that can be released.
+    can_discard: bool,
     essential: bool,
     /// Other open tabs exist to close.
     others: bool,
@@ -6981,6 +6986,11 @@ fn build_tab_menu(
         item(4, "Add to Essentials", context.page)?
     };
     let split = item(6, "Open in Split View", context.can_split)?;
+    let discard = item(
+        TAB_MENU_DISCARD,
+        "Release Background Tab",
+        context.can_discard,
+    )?;
     let mute = if !zephium_engine::page_mute_supported() {
         None
     } else if context.muted {
@@ -7014,6 +7024,7 @@ fn build_tab_menu(
         &first,
         &keep,
         &split,
+        &discard,
     ];
     if let Some(move_to) = &move_to {
         items.push(move_to);
@@ -9754,6 +9765,7 @@ mod tests {
                 "tabmenu.keep",
                 "tabmenu.unkeep",
                 "tabmenu.split",
+                "tabmenu.discard",
                 "tabmenu.close",
                 "tabmenu.closeOthers",
                 "tabmenu.closeBelow",

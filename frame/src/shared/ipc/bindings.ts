@@ -3380,6 +3380,8 @@ export type TabMenuContext = {
 	/**  A web page is loaded, so it can be copied, duplicated or bookmarked. */
 	page: boolean,
 	can_split: boolean,
+	/**  A background web page still has a live view that can be released. */
+	can_discard: boolean,
 	essential: boolean,
 	/**  Other open tabs exist to close. */
 	others: boolean,

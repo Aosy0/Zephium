@@ -3572,6 +3572,7 @@
   "native_close_tab": "Fechar Aba",
   "native_close_other_tabs": "Fechar Outras Abas",
   "native_close_tabs_below": "Fechar Abas Abaixo",
+  "native_release_background_tab": "Libertar aba em segundo plano",
   "native_mute_tab": "Silenciar Aba",
   "native_unmute_tab": "Ativar Som da Aba",
   "native_stop_camera_and_microphone": "Parar Câmera e Microfone",

@@ -3572,6 +3572,7 @@
   "native_close_tab": "關閉分頁",
   "native_close_other_tabs": "關閉其他分頁",
   "native_close_tabs_below": "關閉下方的分頁",
+  "native_release_background_tab": "釋放背景分頁",
   "native_mute_tab": "將分頁靜音",
   "native_unmute_tab": "取消分頁靜音",
   "native_stop_camera_and_microphone": "停止使用相機與麥克風",

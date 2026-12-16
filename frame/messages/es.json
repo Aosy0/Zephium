@@ -3572,6 +3572,7 @@
   "native_close_tab": "Cerrar pestaña",
   "native_close_other_tabs": "Cerrar otras pestañas",
   "native_close_tabs_below": "Cerrar pestañas inferiores",
+  "native_release_background_tab": "Liberar pestaña en segundo plano",
   "native_mute_tab": "Silenciar pestaña",
   "native_unmute_tab": "Activar sonido de la pestaña",
   "native_stop_camera_and_microphone": "Detener cámara y micrófono",

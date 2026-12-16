@@ -63,6 +63,41 @@ fn final_discard_veto_preserves_view_and_replays_latest_foreground_navigation() 
 }
 
 #[test]
+fn manual_discard_releases_a_hidden_view_even_when_sleeping_is_off() {
+    let (mut shell, _, screen) = setup();
+    shell.residency.warm_view_limit = 10;
+    shell.residency.live_view_pressure_limit = 24;
+    shell.handle(Command::Bootstrap);
+    shell.handle(Command::SetAppSetting {
+        key: "performance.sleep".into(),
+        value: "false".into(),
+    });
+    let candidate = active_id(&screen);
+    navigate_and_commit(&mut shell, candidate, "release.example");
+    shell.handle(Command::Open);
+    let active = active_id(&screen);
+    navigate_and_commit(&mut shell, active, "foreground.example");
+    assert!(shell.residency.discard_probes.is_empty());
+
+    // The foreground tab is protected; requesting it is a no-op.
+    shell.handle(Command::TabAction {
+        id: active,
+        action: TabAction::Discard,
+    });
+    assert!(shell.residency.discard_probes.is_empty());
+
+    shell.handle(Command::TabAction {
+        id: candidate,
+        action: TabAction::Discard,
+    });
+    let (id, probe) = first_probing_discard(&shell);
+    assert_eq!(id, candidate);
+    acknowledge_safe_discard(&mut shell, candidate, probe);
+    assert!(!shell.items.tab(candidate).unwrap().has_view());
+    assert!(shell.items.tab(active).unwrap().has_view());
+}
+
+#[test]
 fn rejected_discard_admission_clears_closing_without_losing_residency() {
     let (mut shell, engine, screen) = setup();
     shell.residency.warm_view_limit = 1;

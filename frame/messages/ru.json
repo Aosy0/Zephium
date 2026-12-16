@@ -3572,6 +3572,7 @@
   "native_close_tab": "Закрыть вкладку",
   "native_close_other_tabs": "Закрыть другие вкладки",
   "native_close_tabs_below": "Закрыть вкладки ниже",
+  "native_release_background_tab": "Освободить фоновую вкладку",
   "native_mute_tab": "Выключить звук вкладки",
   "native_unmute_tab": "Включить звук вкладки",
   "native_stop_camera_and_microphone": "Остановить камеру и микрофон",

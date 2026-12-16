@@ -171,6 +171,11 @@ function tabMenuContext(id: string, mediaOnly = false): TabMenuContext {
   return {
     page: (tab?.content ?? "web") === "web" && (tab?.url ?? null) !== null,
     can_split: canSplitWith(id),
+    can_discard:
+      tab?.content === "web" &&
+      (tab?.url ?? null) !== null &&
+      tab?.availability?.state !== "sleeping" &&
+      id !== state.active,
     essential: state.nodes.some((node) => tabOf(node) === id && node.section === "favorites"),
     others: open.some((candidate) => candidate !== id),
     below: at >= 0 && at < open.length - 1,

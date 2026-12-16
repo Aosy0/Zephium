@@ -3572,6 +3572,7 @@
   "native_close_tab": "Tab schließen",
   "native_close_other_tabs": "Andere Tabs schließen",
   "native_close_tabs_below": "Tabs darunter schließen",
+  "native_release_background_tab": "Hintergrund-Tab freigeben",
   "native_mute_tab": "Tab stummschalten",
   "native_unmute_tab": "Stummschaltung aufheben",
   "native_stop_camera_and_microphone": "Kamera und Mikrofon beenden",

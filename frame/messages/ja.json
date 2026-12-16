@@ -3572,6 +3572,7 @@
   "native_close_tab": "タブを閉じる",
   "native_close_other_tabs": "他のタブを閉じる",
   "native_close_tabs_below": "下のタブを閉じる",
+  "native_release_background_tab": "バックグラウンドタブを解放する",
   "native_mute_tab": "タブをミュート",
   "native_unmute_tab": "タブのミュートを解除",
   "native_stop_camera_and_microphone": "カメラとマイクを停止",

@@ -3572,6 +3572,7 @@
   "native_close_tab": "Sekmeyi Kapat",
   "native_close_other_tabs": "Diğer Sekmeleri Kapat",
   "native_close_tabs_below": "Aşağıdaki Sekmeleri Kapat",
+  "native_release_background_tab": "Arka Plan Sekmesini Serbest Bırak",
   "native_mute_tab": "Sekmenin Sesini Kapat",
   "native_unmute_tab": "Sekmenin Sesini Aç",
   "native_stop_camera_and_microphone": "Kamerayı ve Mikrofonu Durdur",
