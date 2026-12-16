@@ -1049,7 +1049,12 @@ force-discarded to make room. A discard probe protects only state a reload would
 page that is itself a POST result, audible media, capture, a child frame the user has
 focused, and, once the user has entered input or drawn in that document, dirty forms,
 edited rich text, beforeunload handlers, and any inspection that could not prove those
-clean. The
+clean. On Windows, where WebView2 has no session-state serialization, the probe also
+captures the committed scroll offset and the browser's history window, bounded per
+state; a recreated view replays carried Back/Forward entries through the host and
+restores the captured offset, and a state that cannot be represented faithfully or
+exceeds the bound refuses the discard so the page stays resident instead of silently
+losing position or history. The
 engine independently caps native resources at 75 (83 with agentic contexts, plus nine
 extension pages on Windows) while counting live views, a warm
 spare, in-construction reservations, and WebView2 cleanup debt that may still own a

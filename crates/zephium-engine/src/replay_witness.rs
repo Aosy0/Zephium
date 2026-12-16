@@ -2,7 +2,7 @@
 
 #[derive(Default)]
 pub(crate) struct NavigationWitness {
-    pub(crate) bootstrap: Option<u64>,
+    bootstrap: Option<u64>,
     document: Option<u64>,
     main_uri: Option<String>,
     get_uri: Option<String>,

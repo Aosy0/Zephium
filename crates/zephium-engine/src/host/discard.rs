@@ -1,5 +1,7 @@
 use crate::navigation_epoch::{NavigationEpoch, NavigationEpochTracker};
 use zephium_core::ids::{ItemId, ProfileId};
+#[cfg(target_os = "windows")]
+use zephium_core::ports::engine::Partition;
 use zephium_core::ports::engine::{DiscardProbeId, EngineEvent};
 
 use super::dispatch::with_discard_observation;
@@ -115,6 +117,9 @@ pub(super) struct WindowsFinalDiscard {
     url: String,
     deadline: std::time::Instant,
     done: std::sync::Mutex<Option<FinalDiscardDone>>,
+    // Captured scroll and navigation list, promoted only by a verified final
+    // discard so cancellation never leaves replay state behind.
+    restore: std::sync::Mutex<Option<WindowsDiscardedState>>,
 }
 
 #[cfg(target_os = "windows")]
@@ -133,7 +138,13 @@ impl WindowsFinalDiscard {
             })
             .and_then(|view| view.discard_deadline.take());
         drop(timer);
+        let restore = self
+            .restore
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take();
         let allowed = allowed
+            && restore.is_some()
             && std::time::Instant::now() < self.deadline
             && host.views.get(&self.id).is_some_and(|view| {
                 discard_probe_identity_matches(
@@ -149,6 +160,11 @@ impl WindowsFinalDiscard {
             && host.windows_replay_allows(self.id, &self.url)
             && host.native_owned_state_allows_discard(self.id)
             && host.windows_audio_idle(self.id);
+        if allowed {
+            if let Some(state) = restore {
+                host.windows_prepared_states.insert(self.id, state);
+            }
+        }
         done(host, allowed);
         if let Some(view) = host.views.get_mut(&self.id) {
             if view
@@ -264,11 +280,163 @@ fn queue_windows_final(
     }
 }
 
+/// Windows has no native session-state serialization; the host replays the
+/// committed address and carries scroll and history itself.
+#[cfg(target_os = "windows")]
+const MAX_WINDOWS_RESTORE_BYTES: usize = 16 * 1024 * 1024;
+
+#[cfg(target_os = "windows")]
+pub(super) struct WindowsDiscardedState {
+    partition: Partition,
+    url: String,
+    scroll: (f64, f64),
+    entries: Vec<(String, String)>,
+    current: usize,
+}
+
+#[cfg(target_os = "windows")]
+impl WindowsDiscardedState {
+    fn bytes(&self) -> usize {
+        self.url.len()
+            + self
+                .entries
+                .iter()
+                .map(|(title, url)| title.len() + url.len() + 32)
+                .sum::<usize>()
+    }
+}
+
+/// A probe's proof of where the renderer stood when it could be replaced.
+#[cfg(target_os = "windows")]
+pub(super) struct WindowsDiscardCandidate {
+    epoch: NavigationEpoch,
+    state: WindowsDiscardedState,
+}
+
+/// One Windows probe's captured identity, partition and history, handed to the
+/// renderer callback so completion does not need a long argument list.
+#[cfg(target_os = "windows")]
+#[derive(Clone)]
+struct WindowsProbe {
+    id: ItemId,
+    probe: DiscardProbeId,
+    epoch: NavigationEpoch,
+    partition: Partition,
+    url: String,
+    session: (Vec<(String, String)>, usize),
+}
+
+/// A recreated view's carried history and scroll. `pending` names the entry a
+/// user-initiated Back/Forward is loading; that entry's commit must not look
+/// like a new navigation that truncates forward history.
+#[cfg(target_os = "windows")]
+pub(super) struct WindowsRestoredHistory {
+    pub(super) partition: Partition,
+    pub(super) entries: Vec<(String, String)>,
+    pub(super) current: usize,
+    pub(super) pending: Option<usize>,
+    pub(super) scroll: (f64, f64),
+    pub(super) scroll_restored: bool,
+}
+
+#[cfg(target_os = "windows")]
+fn history_flags(state: &WindowsRestoredHistory) -> (bool, bool) {
+    (state.current > 0, state.current + 1 < state.entries.len())
+}
+
+#[cfg(target_os = "windows")]
+fn observe_restored_history(state: &mut WindowsRestoredHistory, url: &str) -> (bool, bool) {
+    if let Some(target) = state.pending.take() {
+        if state
+            .entries
+            .get(target)
+            .is_some_and(|(_, entry)| entry == url)
+        {
+            state.current = target;
+            return history_flags(state);
+        }
+    }
+    if state
+        .entries
+        .get(state.current)
+        .is_none_or(|(_, entry)| entry != url)
+    {
+        // A fresh committed document replaces anything ahead of it, exactly
+        // as the live history list would have.
+        state.entries.truncate(state.current + 1);
+        state.entries.push((String::new(), url.to_owned()));
+        state.current = state.entries.len() - 1;
+    }
+    history_flags(state)
+}
+
+#[cfg(target_os = "windows")]
+fn step_target(current: usize, len: usize, delta: i32) -> Option<usize> {
+    let target = i64::try_from(current).ok()? + i64::from(delta);
+    if target < 0 || usize::try_from(target).ok()? >= len {
+        return None;
+    }
+    usize::try_from(target).ok()
+}
+
+#[cfg(target_os = "windows")]
+fn windows_discarded_state(
+    partition: Partition,
+    url: String,
+    scroll: (f64, f64),
+    session: (Vec<(String, String)>, usize),
+) -> Option<WindowsDiscardedState> {
+    let (entries, current) = session;
+    if current >= entries.len() {
+        return None;
+    }
+    let state = WindowsDiscardedState {
+        partition,
+        url,
+        scroll,
+        entries,
+        current,
+    };
+    // Too large to replay faithfully: keep the page resident instead of
+    // silently dropping its history or position.
+    (state.bytes() <= MAX_WINDOWS_RESTORE_BYTES).then_some(state)
+}
+
+/// Parses the tracker's primitive `mask` or `mask:left:top` report. A
+/// transient-activity mask arrives without the offset and is retried; anything
+/// else is uncertainty, never a partial restore.
+#[cfg(target_os = "windows")]
+fn parse_windows_top_report(result: &str) -> Option<(u32, Option<(f64, f64)>)> {
+    let mut parts = result.split(':');
+    let mask: u32 = parts.next()?.parse().ok()?;
+    let left = parts.next();
+    let top = parts.next();
+    if parts.next().is_some() {
+        return None;
+    }
+    match (left, top) {
+        (None, None) => Some((mask, None)),
+        (Some(left), Some(top)) => {
+            let left: f64 = left.parse().ok()?;
+            let top: f64 = top.parse().ok()?;
+            (left.is_finite() && top.is_finite() && left.abs() <= 1e12 && top.abs() <= 1e12)
+                .then_some((mask, Some((left, top))))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn discard_mask_allows(mask: u32) -> bool {
+    matches!(mask, 1 | 1025)
+}
+
 fn renderer_report_allows_discard(result: &str) -> bool {
     // Safe means the primitive mask contains only the ready bit, optionally
-    // with the informational muted-playback bit. Reject every alternate
-    // number/string/object representation without parsing.
-    matches!(result, "1" | "1025")
+    // with the informational muted-playback bit. Windows appends the scroll
+    // offset after a colon; every other representation is rejected.
+    let mask = result.split_once(':').map_or(result, |(mask, _)| mask);
+    matches!(mask, "1" | "1025")
 }
 
 /// The renderer's verdict on one probe of the current document.
@@ -314,30 +482,55 @@ impl EngineHost {
         }
         #[cfg(target_os = "windows")]
         {
-            let Some(view) = self.views.get(&id) else {
+            let Some((snapshot, permit, navigation, finalizing)) =
+                self.views.get(&id).map(|view| {
+                    (
+                        view.navigation.committed_snapshot(),
+                        view.event_permit.clone(),
+                        view.navigation.clone(),
+                        view.windows_final_discard.is_some(),
+                    )
+                })
+            else {
                 done(self, false);
                 return;
             };
-            let Some((epoch, url)) = view.navigation.committed_snapshot() else {
+            let Some((epoch, url)) = snapshot else {
                 done(self, false);
                 return;
             };
-            if view.windows_final_discard.is_some()
+            let candidate = self.windows_discard_candidates.remove(&id);
+            if finalizing
                 || !self.windows_replay_allows(id, &url)
                 || !self.native_owned_state_allows_discard(id)
             {
                 done(self, false);
                 return;
             }
+            let Some(partition) = self.partitions.get(&id).copied() else {
+                done(self, false);
+                return;
+            };
+            let Some(state) = candidate.filter(|candidate| {
+                candidate.epoch == epoch
+                    && candidate.state.url == url
+                    && candidate.state.partition == partition
+            }) else {
+                // Without the probe's captured position and history, closing
+                // this renderer would lose state Windows cannot restore.
+                done(self, false);
+                return;
+            };
             let state = std::sync::Arc::new(WindowsFinalDiscard {
                 id,
                 probe,
-                permit: view.event_permit.clone(),
-                navigation: view.navigation.clone(),
+                permit,
+                navigation,
                 epoch,
                 url,
                 deadline: std::time::Instant::now() + std::time::Duration::from_secs(2),
                 done: std::sync::Mutex::new(Some(done)),
+                restore: std::sync::Mutex::new(Some(state.state)),
             });
             let Some(view) = self.views.get_mut(&id) else {
                 state.finish(self, false);
@@ -376,7 +569,7 @@ impl EngineHost {
                 state.finish(self, false);
                 return;
             }
-            let script = self.windows_top_script(id);
+            let script = super::scripts::DISCARD_TOP_QUERY_JS;
             let weak = std::sync::Arc::downgrade(&state);
             let failure = self.native_terminal_failure.clone();
             let started = self.views.get(&id).is_some_and(|view| {
@@ -638,6 +831,8 @@ impl EngineHost {
         let prepared = self.prepared_discard_states.remove(&id);
         #[cfg(target_os = "macos")]
         let revision = self.discarded_state_revision;
+        #[cfg(target_os = "windows")]
+        let prepared = self.windows_prepared_states.remove(&id);
         self.close(id);
         #[cfg(target_os = "macos")]
         if let Some(state) = prepared {
@@ -645,6 +840,12 @@ impl EngineHost {
                 && !self.erasure_tombstones.contains(&state.partition.profile())
             {
                 self.discarded_states.insert(id, state);
+            }
+        }
+        #[cfg(target_os = "windows")]
+        if let Some(state) = prepared {
+            if !self.erasure_tombstones.contains(&state.partition.profile()) {
+                self.windows_discarded_states.insert(id, state);
             }
         }
     }
@@ -680,6 +881,138 @@ impl EngineHost {
             self.restore_snapshots.retain(|id, (partition, _, _)| {
                 partition.profile() != profile || item.is_some_and(|item| item != *id)
             });
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let erased = |id: &ItemId, partition: Partition| {
+                partition.profile() == profile && item.is_none_or(|item| item == *id)
+            };
+            self.windows_discard_candidates
+                .retain(|id, candidate| !erased(id, candidate.state.partition));
+            self.windows_prepared_states
+                .retain(|id, state| !erased(id, state.partition));
+            self.windows_discarded_states
+                .retain(|id, state| !erased(id, state.partition));
+            self.windows_restored
+                .retain(|id, state| !erased(id, state.partition));
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    pub(super) fn attach_windows_restore(&mut self, id: ItemId, partition: Partition, url: &str) {
+        let Some(state) = self.windows_discarded_states.remove(&id) else {
+            return;
+        };
+        if state.partition != partition
+            || state.url != url
+            || self.erasure_tombstones.contains(&partition.profile())
+        {
+            return;
+        }
+        self.windows_restored.insert(
+            id,
+            WindowsRestoredHistory {
+                partition,
+                entries: state.entries,
+                current: state.current,
+                pending: None,
+                scroll: state.scroll,
+                scroll_restored: false,
+            },
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    pub(super) fn windows_observe_history(
+        &mut self,
+        id: ItemId,
+        url: &str,
+        native: Option<(bool, bool)>,
+    ) -> Option<(bool, bool)> {
+        let Some(state) = self.windows_restored.get_mut(&id) else {
+            return native;
+        };
+        Some(observe_restored_history(state, url))
+    }
+
+    #[cfg(target_os = "windows")]
+    pub(super) fn windows_history_step(&mut self, id: ItemId, delta: i32) -> bool {
+        let Some(state) = self.windows_restored.get(&id) else {
+            return false;
+        };
+        let Some(target) = step_target(state.current, state.entries.len(), delta) else {
+            return false;
+        };
+        let url = state.entries[target].1.clone();
+        self.windows_load_entry(id, target, url)
+    }
+
+    #[cfg(target_os = "windows")]
+    pub(super) fn windows_history_jump(&mut self, id: ItemId, offset: i32, url: &str) -> bool {
+        let Some(state) = self.windows_restored.get(&id) else {
+            return false;
+        };
+        let Some(target) = step_target(state.current, state.entries.len(), offset) else {
+            return false;
+        };
+        if state.entries[target].1 != url {
+            return false;
+        }
+        self.windows_load_entry(id, target, url.to_owned())
+    }
+
+    #[cfg(target_os = "windows")]
+    fn windows_load_entry(&mut self, id: ItemId, target: usize, url: String) -> bool {
+        if !zephium_core::navigation::is_browser_target_str(&url) {
+            return false;
+        }
+        let Some(view) = self.views.get(&id) else {
+            return false;
+        };
+        if !view.event_permit.allows_navigation(&url) {
+            return false;
+        }
+        let Some(state) = self.windows_restored.get_mut(&id) else {
+            return false;
+        };
+        state.pending = Some(target);
+        let loaded = self
+            .views
+            .get(&id)
+            .is_some_and(|view| view.load_url(&url).is_ok());
+        if !loaded {
+            if let Some(state) = self.windows_restored.get_mut(&id) {
+                state.pending = None;
+            }
+        }
+        loaded
+    }
+
+    /// Returns the recreated view to the offset it was left at. Only the entry
+    /// that was current at discard time is known; history moves start at the
+    /// page's own top.
+    #[cfg(target_os = "windows")]
+    pub(super) fn restore_windows_scroll(&mut self, id: ItemId) {
+        if self
+            .windows_restored
+            .get(&id)
+            .is_none_or(|state| state.scroll_restored)
+        {
+            return;
+        }
+        let Some((left, top)) = self.windows_restored.get(&id).and_then(|state| {
+            let (_, current) = state.entries.get(state.current)?;
+            let committed = self.views.get(&id)?.navigation.committed_snapshot()?.1;
+            (committed == *current).then_some(state.scroll)
+        }) else {
+            return;
+        };
+        if let Some(state) = self.windows_restored.get_mut(&id) {
+            state.scroll_restored = true;
+        }
+        let script = format!("(()=>{{try{{window.scrollTo({left},{top})}}catch(_){{}}}})()");
+        if let Some(view) = self.views.get(&id) {
+            let _ = view.evaluate_script_with_callback(&script, |_| {});
         }
     }
 
@@ -791,28 +1124,11 @@ impl EngineHost {
         self.views.get(&id).is_some_and(|view| {
             view.replay_safety.engine_get
                 && !view.replay_safety.unsafe_history.get()
-                && view.request_witness.as_ref().is_some_and(|witness| {
-                    witness.allows_replay(url)
-                        && crate::platform::imp::discard_history_allows(
-                            view,
-                            witness.has_owned_blank_bootstrap(),
-                        )
-                })
+                && view
+                    .request_witness
+                    .as_ref()
+                    .is_some_and(|witness| witness.allows_replay(url))
         })
-    }
-
-    #[cfg(target_os = "windows")]
-    fn windows_top_script(&self, id: ItemId) -> &'static str {
-        if self
-            .views
-            .get(&id)
-            .and_then(|view| view.request_witness.as_ref())
-            .is_some_and(|witness| witness.has_owned_blank_bootstrap())
-        {
-            super::scripts::DISCARD_BOOTSTRAP_TOP_QUERY_JS
-        } else {
-            super::scripts::DISCARD_TOP_QUERY_JS
-        }
     }
 
     #[cfg(target_os = "macos")]
@@ -984,59 +1300,244 @@ impl EngineHost {
         }
         let permit = view.event_permit.clone();
         let navigation = view.navigation.clone();
-        let queued_permit = permit.clone();
-        let queued_navigation = navigation.clone();
         #[cfg(target_os = "windows")]
-        let script = self.windows_top_script(id);
+        self.probe_windows_history(id, probe, epoch, permit, navigation);
         #[cfg(not(target_os = "windows"))]
-        let script = DISCARD_SAFETY_QUERY_JS;
-        let _ = view.evaluate_script_with_callback(script, move |result| {
-            // Callback completion can race focus-driven navigation or close.
-            // Do not reinterpret a report from the old document under a new
-            // same-id view/navigation; the shell timeout is fail-closed.
-            if !queued_navigation.is_current(epoch) {
-                return;
-            }
-            let renderer_safe = renderer_report_allows_discard(&result);
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
-            if matches!(result.as_str(), "513" | "1537") {
+        {
+            let queued_permit = permit.clone();
+            let queued_navigation = navigation.clone();
+            let _ = view.evaluate_script_with_callback(DISCARD_SAFETY_QUERY_JS, move |result| {
+                // Callback completion can race focus-driven navigation or close.
+                // Do not reinterpret a report from the old document under a new
+                // same-id view/navigation; the shell timeout is fail-closed.
+                if !queued_navigation.is_current(epoch) {
+                    return;
+                }
+                let renderer_safe = renderer_report_allows_discard(&result);
+                #[cfg(target_os = "macos")]
+                if matches!(result.as_str(), "513" | "1537") {
+                    let completion_permit = queued_permit.clone();
+                    let completion_navigation = queued_navigation.clone();
+                    with_discard_observation(id, move |host| {
+                        host.defer_discard_probe(
+                            id,
+                            probe,
+                            completion_permit,
+                            completion_navigation,
+                            epoch,
+                        );
+                    });
+                    return;
+                }
+                let report = RendererReport {
+                    safe: renderer_safe,
+                    #[cfg(target_os = "macos")]
+                    playback_explained: renderer_report_explains_playback(&result),
+                    #[cfg(not(target_os = "macos"))]
+                    playback_explained: false,
+                };
                 let completion_permit = queued_permit.clone();
                 let completion_navigation = queued_navigation.clone();
                 with_discard_observation(id, move |host| {
-                    host.defer_discard_probe(
+                    host.complete_discard_probe(
                         id,
                         probe,
-                        completion_permit,
-                        completion_navigation,
+                        &completion_permit,
+                        &completion_navigation,
                         epoch,
-                    );
+                        report,
+                    )
                 });
-                return;
-            }
-            let report = RendererReport {
-                safe: renderer_safe,
-                #[cfg(target_os = "macos")]
-                playback_explained: renderer_report_explains_playback(&result),
-                #[cfg(not(target_os = "macos"))]
-                playback_explained: false,
-            };
-            let completion_permit = queued_permit.clone();
-            let completion_navigation = queued_navigation.clone();
+            });
+        }
+    }
+
+    /// Windows cannot serialize a session, so the replay carries what a
+    /// restore needs: the browser's own history window and the scroll offset.
+    #[cfg(target_os = "windows")]
+    fn probe_windows_history(
+        &self,
+        id: ItemId,
+        probe: DiscardProbeId,
+        epoch: NavigationEpoch,
+        permit: EventPermit,
+        navigation: NavigationEpochTracker,
+    ) {
+        let Some(view) = self.views.get(&id) else {
+            return;
+        };
+        let failed_permit = permit.clone();
+        let failed_navigation = navigation.clone();
+        let started = crate::platform::imp::history_session(view, move |session| {
             with_discard_observation(id, move |host| {
-                host.complete_discard_probe(
-                    id,
-                    probe,
-                    &completion_permit,
-                    &completion_navigation,
-                    epoch,
-                    report,
-                )
+                host.continue_windows_probe(id, probe, epoch, permit, navigation, session);
             });
         });
+        if !started {
+            self.finish_discard_probe(id, probe, &failed_permit, &failed_navigation, epoch, false);
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    fn continue_windows_probe(
+        &mut self,
+        id: ItemId,
+        probe: DiscardProbeId,
+        epoch: NavigationEpoch,
+        permit: EventPermit,
+        navigation: NavigationEpochTracker,
+        session: Option<(Vec<(String, String)>, usize)>,
+    ) {
+        let Some(partition) = self.partitions.get(&id).copied() else {
+            return;
+        };
+        let Some(url) = self
+            .views
+            .get(&id)
+            .filter(|view| {
+                discard_probe_identity_matches(
+                    &view.event_permit,
+                    &view.navigation,
+                    &permit,
+                    &navigation,
+                    epoch,
+                ) && view.navigation.current_committed() == Some(epoch)
+            })
+            .and_then(|view| view.navigation.committed_snapshot())
+            .map(|(_, url)| url)
+        else {
+            self.finish_discard_probe(id, probe, &permit, &navigation, epoch, false);
+            return;
+        };
+        let Some(session) = session.filter(|(entries, at)| *at < entries.len()) else {
+            self.finish_discard_probe(id, probe, &permit, &navigation, epoch, false);
+            return;
+        };
+        let script = super::scripts::DISCARD_TOP_QUERY_JS;
+        let Some(view) = self.views.get(&id) else {
+            return;
+        };
+        let failed_permit = permit.clone();
+        let failed_navigation = navigation.clone();
+        let outcome = WindowsProbe {
+            id,
+            probe,
+            epoch,
+            partition,
+            url,
+            session,
+        };
+        let started = view
+            .evaluate_script_with_callback(script, move |result| {
+                // wry may call the renderer callback more than once; each
+                // observation owns its captured values.
+                let permit = permit.clone();
+                let navigation = navigation.clone();
+                let outcome = outcome.clone();
+                let result = result.clone();
+                with_discard_observation(id, move |host| {
+                    host.finish_windows_probe_renderer(outcome, permit, navigation, &result);
+                });
+            })
+            .is_ok();
+        if !started {
+            self.finish_discard_probe(id, probe, &failed_permit, &failed_navigation, epoch, false);
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    fn finish_windows_probe_renderer(
+        &mut self,
+        probe: WindowsProbe,
+        permit: EventPermit,
+        navigation: NavigationEpochTracker,
+        result: &str,
+    ) {
+        let WindowsProbe {
+            id,
+            probe,
+            epoch,
+            partition,
+            url,
+            session,
+        } = probe;
+        if !self.views.get(&id).is_some_and(|view| {
+            discard_probe_identity_matches(
+                &view.event_permit,
+                &view.navigation,
+                &permit,
+                &navigation,
+                epoch,
+            )
+        }) {
+            return;
+        }
+        let Some((mask, scroll)) = parse_windows_top_report(result) else {
+            self.complete_discard_probe(
+                id,
+                probe,
+                &permit,
+                &navigation,
+                epoch,
+                RendererReport {
+                    safe: false,
+                    playback_explained: false,
+                },
+            );
+            return;
+        };
+        if matches!(mask, 513 | 1537) {
+            self.defer_discard_probe(id, probe, permit, navigation, epoch);
+            return;
+        }
+        let Some(scroll) = scroll else {
+            self.complete_discard_probe(
+                id,
+                probe,
+                &permit,
+                &navigation,
+                epoch,
+                RendererReport {
+                    safe: false,
+                    playback_explained: false,
+                },
+            );
+            return;
+        };
+        let Some(state) = discard_mask_allows(mask)
+            .then(|| windows_discarded_state(partition, url, scroll, session))
+            .flatten()
+        else {
+            self.complete_discard_probe(
+                id,
+                probe,
+                &permit,
+                &navigation,
+                epoch,
+                RendererReport {
+                    safe: false,
+                    playback_explained: false,
+                },
+            );
+            return;
+        };
+        self.windows_discard_candidates
+            .insert(id, WindowsDiscardCandidate { epoch, state });
+        self.complete_discard_probe(
+            id,
+            probe,
+            &permit,
+            &navigation,
+            epoch,
+            RendererReport {
+                safe: true,
+                playback_explained: false,
+            },
+        );
     }
 
     fn complete_discard_probe(
-        &self,
+        &mut self,
         id: ItemId,
         probe: DiscardProbeId,
         permit: &EventPermit,
@@ -1059,6 +1560,8 @@ impl EngineHost {
         }
 
         if !renderer_safe {
+            #[cfg(target_os = "windows")]
+            self.windows_discard_candidates.remove(&id);
             self.settle_discard_probe(id, probe, epoch);
             permit.emit(
                 &self.sink,
@@ -1105,6 +1608,8 @@ impl EngineHost {
             });
         });
         if !started {
+            #[cfg(target_os = "windows")]
+            self.windows_discard_candidates.remove(&id);
             self.settle_discard_probe(id, probe, epoch);
             // Missing native API/admission is uncertainty, never silence.
             permit.emit(
@@ -1974,5 +2479,109 @@ mod tests {
             &replacement_navigation,
             replacement_epoch,
         ));
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod windows_restore_tests {
+    use super::*;
+    use zephium_core::ids::ProfileId;
+    use zephium_core::ports::engine::Partition;
+
+    fn restored() -> WindowsRestoredHistory {
+        WindowsRestoredHistory {
+            partition: Partition::Default(ProfileId::generate()),
+            entries: vec![
+                ("a".into(), "https://a.example/".into()),
+                ("b".into(), "https://b.example/".into()),
+            ],
+            current: 1,
+            pending: None,
+            scroll: (0.0, 12.5),
+            scroll_restored: false,
+        }
+    }
+
+    #[test]
+    fn top_report_needs_a_mask_and_finite_scroll() {
+        assert_eq!(
+            parse_windows_top_report("1:12.5:-3"),
+            Some((1, Some((12.5, -3.0))))
+        );
+        assert_eq!(parse_windows_top_report("513"), Some((513, None)));
+        assert_eq!(parse_windows_top_report("256"), Some((256, None)));
+        assert_eq!(parse_windows_top_report("1:12"), None);
+        assert_eq!(parse_windows_top_report("1:NaN:0"), None);
+        assert_eq!(parse_windows_top_report("1:1e300:0"), None);
+        assert_eq!(parse_windows_top_report("x:0:0"), None);
+        assert_eq!(parse_windows_top_report("1:2:3:4"), None);
+    }
+
+    #[test]
+    fn scrolled_and_historic_results_are_still_discardable() {
+        assert!(renderer_report_allows_discard("1:12:34"));
+        assert!(renderer_report_allows_discard("1025:0:0"));
+        assert!(!renderer_report_allows_discard("513:12:34"));
+        assert!(!renderer_report_allows_discard("1537:12:34"));
+    }
+
+    #[test]
+    fn step_target_stays_inside_the_carried_history() {
+        assert_eq!(step_target(1, 3, -1), Some(0));
+        assert_eq!(step_target(1, 3, 1), Some(2));
+        assert_eq!(step_target(0, 3, -1), None);
+        assert_eq!(step_target(2, 3, 1), None);
+        assert_eq!(step_target(0, 0, 1), None);
+    }
+
+    #[test]
+    fn history_replay_updates_the_entry_a_step_committed() {
+        let mut state = restored();
+        assert_eq!(
+            observe_restored_history(&mut state, "https://b.example/"),
+            (true, false)
+        );
+        assert_eq!(state.entries.len(), 2);
+        state.pending = Some(0);
+        assert_eq!(
+            observe_restored_history(&mut state, "https://a.example/"),
+            (false, true)
+        );
+        assert_eq!(state.current, 0);
+        assert_eq!(state.pending, None);
+        // A page reached after a step replaces the forward entries.
+        assert_eq!(
+            observe_restored_history(&mut state, "https://c.example/"),
+            (true, false)
+        );
+        assert_eq!(state.entries.len(), 2);
+        assert_eq!(state.entries[1].1, "https://c.example/");
+    }
+
+    #[test]
+    fn discarded_state_over_budget_stays_resident() {
+        let partition = Partition::Default(ProfileId::generate());
+        let entries = vec![("t".to_owned(), "https://a.example/".to_owned())];
+        assert!(windows_discarded_state(
+            partition,
+            "https://a.example/".into(),
+            (0.0, 0.0),
+            (entries, 0),
+        )
+        .is_some());
+        let oversize = vec![(
+            "t".to_owned(),
+            format!(
+                "https://a.example/{}",
+                "x".repeat(MAX_WINDOWS_RESTORE_BYTES)
+            ),
+        )];
+        assert!(windows_discarded_state(
+            partition,
+            "https://a.example/".into(),
+            (0.0, 0.0),
+            (oversize, 0),
+        )
+        .is_none());
     }
 }

@@ -502,6 +502,14 @@ pub(crate) fn install(
             restore_snapshots: HashMap::new(),
             #[cfg(target_os = "macos")]
             discarded_state_revision: 0,
+            #[cfg(target_os = "windows")]
+            windows_discard_candidates: HashMap::new(),
+            #[cfg(target_os = "windows")]
+            windows_prepared_states: HashMap::new(),
+            #[cfg(target_os = "windows")]
+            windows_discarded_states: HashMap::new(),
+            #[cfg(target_os = "windows")]
+            windows_restored: HashMap::new(),
             user_content,
             shortcuts: Arc::default(),
             #[cfg(any(target_os = "macos", target_os = "windows"))]

@@ -231,6 +231,12 @@ impl EngineHost {
             return;
         }
         view.title_ready = Some(epoch);
+        #[cfg(target_os = "windows")]
+        if let (Some(title), Some(state)) = (&title, self.windows_restored.get_mut(&id)) {
+            if let Some((entry_title, _)) = state.entries.get_mut(state.current) {
+                entry_title.clone_from(title);
+            }
+        }
         if let Some(title) = title {
             source_permit.emit(&self.sink, EngineEvent::TitleChanged { id, title });
         }
@@ -365,6 +371,8 @@ impl EngineHost {
                 return false;
             }
         };
+        #[cfg(target_os = "windows")]
+        let history = self.windows_observe_history(id, &url, history);
         let same_document_url_changed = previous_committed_url
             .as_deref()
             .is_some_and(|previous| previous != url);
@@ -854,6 +862,21 @@ impl EngineHost {
     }
 
     fn invoke_navigation_action(&mut self, id: ItemId, action: NativeAction) {
+        #[cfg(target_os = "windows")]
+        {
+            let delta = match action {
+                NativeAction::GoBack => Some(-1),
+                NativeAction::GoForward => Some(1),
+                NativeAction::Reload | NativeAction::HardReload => None,
+            };
+            // A restored view's native history is the bootstrap page, not the
+            // user's history. Consume Back/Forward at the ends of the carried
+            // list instead of letting native history escape it.
+            if let Some(delta) = delta.filter(|_| self.windows_restored.contains_key(&id)) {
+                self.windows_history_step(id, delta);
+                return;
+            }
+        }
         let Some((permit, navigation, failed)) = self.views.get(&id).map(|view| {
             // The user has taken control of this tab even if the native
             // reload/history call fails. Auth cleanup cannot take it back.
