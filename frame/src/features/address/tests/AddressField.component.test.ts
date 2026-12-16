@@ -64,7 +64,7 @@ afterEach(() => {
 });
 
 async function field(
-  props: { compact?: boolean; downloadInSidebar?: boolean } = {},
+  props: { compact?: boolean; requestInSidebar?: boolean } = {},
   overrides: Partial<Parameters<typeof tabFixture>[0]> = {},
 ) {
   await tabs.init();
@@ -210,7 +210,7 @@ test("a page's link for another app asks before it opens", async () => {
 });
 
 test("a download question answered in the sidebar never renders under the field", async () => {
-  const { screen } = await field({ downloadInSidebar: true });
+  const { screen } = await field({ requestInSidebar: true });
   const tab = tabs.activeTab()!;
   emitNativeEvent("tabChanged", {
     ...tab,
@@ -234,8 +234,8 @@ test("a download question answered in the sidebar never renders under the field"
   expect(native.answer).toHaveBeenLastCalledWith(tab.id, 6, "allow");
 });
 
-test("the sidebar download answer leaves other requests under the field", async () => {
-  const { screen } = await field({ downloadInSidebar: true });
+test("any page request answered in the sidebar renders there, not under the field", async () => {
+  const { screen } = await field({ requestInSidebar: true });
   const tab = tabs.activeTab()!;
   emitNativeEvent("tabChanged", {
     ...tab,
@@ -244,7 +244,8 @@ test("the sidebar download answer leaves other requests under the field", async 
   });
   const card = screen.getByRole("alertdialog");
   await expect.element(card).toHaveTextContent("Pop-up blocked");
-  expect(card.element().closest("form")).not.toBeNull();
+  expect(screen.container.querySelectorAll('[role="alertdialog"]')).toHaveLength(1);
+  expect(card.element().closest("form")).toBeNull();
 });
 
 test("a page that stopped responding offers to wait or reload", async () => {

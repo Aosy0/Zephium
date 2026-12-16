@@ -18,7 +18,7 @@
   import { loadClearSiteData, loadSettings } from "$features/settings";
   import { EssentialTile } from "$features/essentials";
   import {
-    ActiveDownloadRequest,
+    ActivePageRequest,
     AddressField,
     SiteDetails,
     SiteHead,
@@ -255,10 +255,10 @@
   // Work keeps its own column wherever the field is: its pages fill the window.
   const addressAtTop = $derived(preferences.value("ui.address-position") === "top");
   const addressInSidebar = $derived(!addressAtTop || inWork);
-  // With the field above the page, a download card under it would fall under
-  // the native page view; the sidebar column asks instead, while it is a
-  // full column beside the rail.
-  const downloadInSidebar = $derived(addressAtTop && !inWork && !isCompact() && !besideRail);
+  // With the field above the page, a card under it would fall under the
+  // native page view and overflow the fixed-height band; the sidebar column
+  // asks instead, while it is a full column beside the rail.
+  const requestInSidebar = $derived(addressAtTop && !inWork && !isCompact() && !besideRail);
   let incognito = $derived(tabs.profile()?.kind === "incognito");
   // The column's body settles in only when the environment changes, never on launch.
   let modeSwitched = $state(false);
@@ -533,7 +533,7 @@
             {#if addressInSidebar}<AddressField {compact} trailing={addressTrailing} />{/if}
             <!-- Work floats its page over the whole window, sidebar included. -->
             {#if !inWork}<SidebarPagePermission />{/if}
-            {#if downloadInSidebar}<ActiveDownloadRequest />{/if}
+            {#if requestInSidebar}<ActivePageRequest />{/if}
 
             <HidingBar />
             {#if splitting}<div class="flex shrink-0 items-center gap-1 px-3 pb-1">
@@ -644,7 +644,7 @@
   <div class="stage-column" class:windows-caption={IS_WINDOWS && addressAtTop}>
     {#if addressAtTop && !inWork}
       <div class="stage-address" class:windows-caption={IS_WINDOWS} data-tauri-drag-region>
-        <AddressField trailing={addressTrailing} {downloadInSidebar} />
+        <AddressField trailing={addressTrailing} {requestInSidebar} />
         {#if IS_WINDOWS}<CaptionButtons />{/if}
       </div>
     {/if}

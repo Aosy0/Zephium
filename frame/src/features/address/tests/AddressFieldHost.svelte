@@ -1,16 +1,16 @@
 <script lang="ts">
   import AddressField from "../components/AddressField.svelte";
-  import ActiveDownloadRequest from "../components/ActiveDownloadRequest.svelte";
+  import ActivePageRequest from "../components/ActivePageRequest.svelte";
 
   let {
     compact = false,
-    downloadInSidebar = false,
-  }: { compact?: boolean; downloadInSidebar?: boolean } = $props();
+    requestInSidebar = false,
+  }: { compact?: boolean; requestInSidebar?: boolean } = $props();
 </script>
 
-<AddressField {compact} {downloadInSidebar}>
+<AddressField {compact} {requestInSidebar}>
   {#snippet trailing(page)}
     <output data-trailing>{JSON.stringify(page)}</output>
   {/snippet}
 </AddressField>
-{#if downloadInSidebar}<ActiveDownloadRequest />{/if}
+{#if requestInSidebar}<ActivePageRequest />{/if}

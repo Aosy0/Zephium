@@ -34,13 +34,13 @@
   let {
     compact = false,
     trailing,
-    downloadInSidebar = false,
+    requestInSidebar = false,
   }: {
     compact?: boolean;
-    /** The download question is answered in the sidebar column instead (see
-     *  ActiveDownloadRequest); only the top field, whose card the native
-     *  page view would cover, asks for this. */
-    downloadInSidebar?: boolean;
+    /** Page requests are answered in the sidebar column instead (see
+     *  ActivePageRequest); only the top field, whose card the native page view
+     *  would cover and whose band cannot grow, asks for this. */
+    requestInSidebar?: boolean;
     /** Controls that act on the page, at the far end of the field. Told which
      *  page it is, or null where there is no site to describe. */
     trailing?: Snippet<[SitePage | null]>;
@@ -244,13 +244,13 @@
 
   let pageRequest = $derived(tabs.activeTab()?.page_request ?? null);
   let pageRequestSerial = $derived(tabs.activeTab()?.page_request_serial ?? 0);
-  let downloadElsewhere = $derived(downloadInSidebar && pageRequest?.kind === "download");
+  let requestElsewhere = $derived(requestInSidebar && pageRequest !== null);
 
   // What appears only on demand is fetched the first time it is wanted, not
   // at startup; a failed fetch is tried again at the next request.
   let RequestCard = $state.raw<typeof import("./PageRequestCard.svelte").default | null>(null);
   $effect(() => {
-    if (pageRequest && !downloadElsewhere && RequestCard === null)
+    if (pageRequest && !requestElsewhere && RequestCard === null)
       void import("./PageRequestCard.svelte").then(
         (module) => (RequestCard = module.default),
         () => {},
@@ -457,7 +457,7 @@
     <p class="popup-notice" role="status" title={m.page_request_waiting()}>
       <Icon icon={Alert02Icon} size={14} />
     </p>
-  {:else if pageRequest && !downloadElsewhere && RequestCard}
+  {:else if pageRequest && !requestElsewhere && RequestCard}
     {#key `${tabs.activeId()}:${pageRequestSerial}:${JSON.stringify(pageRequest)}`}
       <RequestCard tab={tabs.activeId()!} serial={pageRequestSerial} request={pageRequest} />
     {/key}
