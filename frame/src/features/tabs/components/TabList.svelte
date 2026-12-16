@@ -73,9 +73,12 @@
   $effect(() => {
     const current = selection;
     if (!current) return;
+    // Every sidebar tab list receives a selection; avoid scanning the tab
+    // model until there is actually a range to reconcile.
+    if (current.value.ids.length === 0) return;
     const scope = JSON.stringify([tabs.profile()?.id, tabs.activeSpaceId()]);
-    const order = rangeOrder ?? visibleOrder;
-    const ids = tabs.tabs().flatMap((tab) => (order.includes(tab.id) ? [tab.id] : []));
+    const order = new Set(rangeOrder ?? visibleOrder);
+    const ids = tabs.tabs().flatMap((tab) => (order.has(tab.id) ? [tab.id] : []));
     const split = splitting;
     untrack(() => {
       current.reconcile(scope, ids);
