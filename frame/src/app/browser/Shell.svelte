@@ -347,9 +347,30 @@
   // Loaded when a command first asks to clear a site's data, then kept: the
   // dialog closes itself, and a native modal must never be removed while open.
   let ClearSiteData = $state.raw<Component | null>(null);
+  let clearProfile = $derived(tabs.profile()?.id);
   $effect(() => {
-    if (clearRequest.pending() && !untrack(() => ClearSiteData))
-      void loadClearSiteData().then((module) => (ClearSiteData = module.default));
+    const target = clearRequest.pending();
+    if (!target) return;
+    if (target.profile !== clearProfile) {
+      clearRequest.dismiss();
+      return;
+    }
+    if (untrack(() => ClearSiteData)) return;
+
+    let live = true;
+    void loadClearSiteData().then(
+      (module) => {
+        if (live) ClearSiteData = module.default;
+      },
+      () => {
+        if (!live || clearRequest.pending() !== target || clearProfile !== target.profile) return;
+        clearRequest.dismiss();
+        notices.show(m.surface_render_failed(), "data");
+      },
+    );
+    return () => {
+      live = false;
+    };
   });
 
   let handledCommand = 0;
@@ -504,16 +525,19 @@
 >
   {#if !newTabImage()}<SkyLight shown={skyShown} />{/if}
   <Sidebar
-    >{#snippet browserBody(compact)}
+    >{#snippet browserBody(compact, sidebarVisible)}
       {#if compact && (inWork || besideRail)}
         {#if !inWork && !(toolPage && !paneled)}
-          {#if addressInSidebar}<AddressField {compact} />{/if}<StoreInstallRail />
+          {#if addressInSidebar}<AddressField {compact} {sidebarVisible} />{/if}<StoreInstallRail />
         {/if}
         {#if paneled && IS_WINDOWS}
           {#if browserPage.currentPage() === "settings"}<ModeTabs compact standalone />{/if}
           <div class="rail-search"><SidebarSearch /></div>
         {:else if paneled}<ModeTabs compact standalone />{/if}
-      {:else if compact}{#if addressInSidebar}<AddressField {compact} />{/if}<StoreInstallRail />
+      {:else if compact}{#if addressInSidebar}<AddressField
+            {compact}
+            {sidebarVisible}
+          />{/if}<StoreInstallRail />
       {:else if !incognito && preferences.enabled("work")}<div class="sidebar-head">
           <ModeTabs />
         </div>{/if}
@@ -535,7 +559,11 @@
             whole column, field included; the tray rides the field itself,
             because everything in it acts on the page the field names.
           -->
-            {#if addressInSidebar}<AddressField {compact} trailing={addressTrailing} />{/if}
+            {#if addressInSidebar}<AddressField
+                {compact}
+                {sidebarVisible}
+                trailing={addressTrailing}
+              />{/if}
             <!-- Work floats its page over the whole window, sidebar included. -->
             {#if !inWork}<SidebarPagePermission />{/if}
             {#if requestInSidebar}<ActivePageRequest />{/if}

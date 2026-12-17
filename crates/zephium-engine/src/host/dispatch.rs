@@ -644,16 +644,6 @@ pub(super) fn try_open_native_tab(
     if HOST_SEALED.with(Cell::get) || HOST_INSTALLING.with(Cell::get) {
         return wry::NewWindowResponse::Deny;
     }
-    // A link opened with the middle button must open behind the page the
-    // person is reading. Wry reads the button state when WebView2 raises the
-    // request, and by then the middle button is already up.
-    #[cfg(target_os = "windows")]
-    let features = {
-        let mut features = features;
-        features.foreground =
-            crate::platform::imp::middle_click::new_tab_foreground(features.foreground);
-        features
-    };
     HOST.with(|host| {
         let Ok(mut slot) = host.try_borrow_mut() else {
             return wry::NewWindowResponse::Deny;

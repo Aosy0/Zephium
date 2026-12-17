@@ -4,11 +4,12 @@
 
   let {
     compact = false,
+    sidebarVisible = true,
     requestInSidebar = false,
-  }: { compact?: boolean; requestInSidebar?: boolean } = $props();
+  }: { compact?: boolean; sidebarVisible?: boolean; requestInSidebar?: boolean } = $props();
 </script>
 
-<AddressField {compact} {requestInSidebar}>
+<AddressField {compact} {sidebarVisible} {requestInSidebar}>
   {#snippet trailing(page)}
     <output data-trailing>{JSON.stringify(page)}</output>
   {/snippet}

@@ -271,11 +271,12 @@ impl Shell {
         let window = self
             .windows
             .create(WindowKind::Main, profile, space, self.pending_size);
-        // A placement chosen before this launch reserves the same band the
-        // live preference will, so the first paint is already laid out.
-        if self.store.app_setting("ui.address-position").as_deref() == Some("top") {
-            if let Some(window) = self.windows.get_mut(window) {
-                window.metrics.caption = zephium_core::layout::ADDRESS_BAR_HEIGHT;
+        if let Some(win) = self.windows.get_mut(window) {
+            win.metrics = self.pending_metrics;
+            // A placement chosen before this launch reserves the same band the
+            // live preference will, so the first paint is already laid out.
+            if self.store.app_setting("ui.address-position").as_deref() == Some("top") {
+                win.metrics.caption = zephium_core::layout::ADDRESS_BAR_HEIGHT;
             }
         }
         // A new tab or startup list leaves restored tabs in place. A link

@@ -1,185 +1,456 @@
-//! Middle-click recognition for new-window requests.
-//!
-//! Wry decides `NewWindowFeatures::foreground` from `GetKeyState(VK_MBUTTON)`
-//! when WebView2 raises `NewWindowRequested`. A link opened with the middle
-//! button raises that request after the button is released, so the state is
-//! already up: the request looks like a plain click, and the new native tab
-//! would come forward and take the person off the page they were reading.
-//!
-//! A low-level mouse hook keeps the presses that actually happened. It runs
-//! on a dedicated thread with its own message loop: the hook is served by the
-//! installing thread, and sharing the engine thread let WebView construction
-//! for the opened tab starve mouse input (and made Windows drop the slow hook,
-//! letting the next middle click steal focus again). Each press is queued so
-//! rapid middle clicks still pair one-to-one with their delayed requests.
-//! `new_tab_foreground` returns such a request to the background and leaves
-//! every other gesture to wry, including Shift, which asks for the foreground.
+//! WebView2 does not include mouse modifiers in its new-window event. Keep a
+//! short-lived selection hint for a middle click delivered to the opener.
 
-use std::collections::VecDeque;
-use std::sync::{mpsc, Mutex, OnceLock};
+use std::cell::Cell;
 use std::time::{Duration, Instant};
-
-use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT};
+use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetMessageW, SetWindowsHookExW, HC_ACTION, MSG, WH_MOUSE_LL, WM_MBUTTONDOWN,
+    GetAncestor, GetForegroundWindow, IsChild, WindowFromPoint, GA_ROOT, RI_MOUSE_BUTTON_4_DOWN,
+    RI_MOUSE_BUTTON_5_DOWN, RI_MOUSE_LEFT_BUTTON_DOWN, RI_MOUSE_MIDDLE_BUTTON_DOWN,
+    RI_MOUSE_MIDDLE_BUTTON_UP, RI_MOUSE_RIGHT_BUTTON_DOWN,
 };
 
-/// How long after a press a new-window request still belongs to that click.
-/// WebView2 raises the request in the same input dispatch; the margin only
-/// covers a busy main thread, and keeps an unrelated request from matching.
-const GESTURE_WINDOW: Duration = Duration::from_millis(750);
-/// Upper bound on presses waiting for their request; a person cannot issue
-/// more than a couple of middle clicks before the message loop catches up.
-const MAX_PENDING_PRESSES: usize = 16;
+const MAX_AGE: Duration = Duration::from_millis(250);
 
-static TRACKING: OnceLock<()> = OnceLock::new();
-static PRESSES: OnceLock<Mutex<VecDeque<Instant>>> = OnceLock::new();
-
-fn presses() -> &'static Mutex<VecDeque<Instant>> {
-    PRESSES.get_or_init(|| Mutex::new(VecDeque::new()))
+#[derive(Clone, Copy)]
+struct Click {
+    target: HWND,
+    created: Instant,
+    shift: bool,
+    released: bool,
 }
 
-/// Start observing mouse presses on a dedicated thread. The low-level hook is
-/// served by the installing thread's message loop, so it is registered while
-/// the view is built and before its page can be clicked. It stays installed
-/// for the process.
-pub(crate) fn ensure_tracking() {
-    TRACKING.get_or_init(|| {
-        let (ready, installed) = mpsc::sync_channel(1);
-        let spawned = std::thread::Builder::new()
-            .name("zephium-middle-click".into())
-            .spawn(move || {
-                let mut message = MSG::default();
-                match unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook), None, 0) } {
-                    Ok(_) => {}
-                    Err(error) => {
-                        let _ = ready.send(Err(format!("{error}")));
-                        return;
-                    }
-                }
-                let _ = ready.send(Ok(()));
-                while unsafe { GetMessageW(&mut message, None, 0, 0) }.as_bool() {}
-            });
-        match spawned {
-            Ok(_) => match installed.recv() {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => eprintln!("engine: middle-click tracking unavailable: {error}"),
-                Err(_) => eprintln!("engine: middle-click tracking thread stopped early"),
-            },
-            Err(error) => eprintln!("engine: middle-click tracking unavailable: {error}"),
+thread_local! {
+    static OWNER: Cell<Option<HWND>> = const { Cell::new(None) };
+    static CLICK: Cell<Option<Click>> = const { Cell::new(None) };
+}
+
+/// Observe the foreground browser window from its UI thread. Child keyboard
+/// focus may change in the middle of a click.
+pub fn watch_middle_clicks(owner: Option<HWND>) {
+    if OWNER.replace(owner) != owner {
+        CLICK.set(None);
+    }
+}
+
+/// Receives mouse button flags from the desktop's existing raw-input sink.
+/// This notification runs after input delivery and cannot block the pointer.
+/// The sink has already selected the foreground owner for this message.
+pub fn record_middle_click(buttons: u16, position: POINT, shift: bool, age: Duration) {
+    let Some(owner) = OWNER.get() else {
+        return;
+    };
+    capture_message(buttons, position, shift, age, |position| {
+        // SAFETY: native window queries on this UI thread using the message's
+        // cursor position, even if the physical cursor has since moved.
+        unsafe {
+            let target = WindowFromPoint(position);
+            eligible_target(owner, target, GetAncestor(target, GA_ROOT))
         }
     });
 }
 
-unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code == HC_ACTION as i32 && wparam.0 as u32 == WM_MBUTTONDOWN {
-        record_press(Instant::now());
-    }
-    unsafe { CallNextHookEx(None, code, wparam, lparam) }
-}
-
-fn record_press(now: Instant) {
-    let mut queue = presses()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if queue.len() >= MAX_PENDING_PRESSES {
-        queue.pop_front();
-    }
-    queue.push_back(now);
-}
-
-/// The `foreground` a new native tab keeps. Wry read the mouse state when the
-/// request arrived; the queued middle press corrects a middle-click it read as
-/// a plain click.
-pub(crate) fn new_tab_foreground(foreground: bool) -> bool {
+fn capture_message(
+    buttons: u16,
+    position: POINT,
+    shift: bool,
+    age: Duration,
+    target_at: impl FnOnce(POINT) -> Option<HWND>,
+) {
     let now = Instant::now();
-    let middle_clicked = {
-        let mut queue = presses()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        take_middle_press(&mut queue, now)
+    let Some(created) = now.checked_sub(age).filter(|created| fresh(*created, now)) else {
+        CLICK.set(None);
+        return;
     };
-    effective_foreground(foreground, middle_clicked, shift_down())
+    capture_input(buttons, target_at(position), shift, created);
 }
 
-fn take_middle_press(queue: &mut VecDeque<Instant>, now: Instant) -> bool {
-    while queue
-        .front()
-        .is_some_and(|at| now.saturating_duration_since(*at) > GESTURE_WINDOW)
+fn eligible_target(owner: HWND, target: HWND, root: HWND) -> Option<HWND> {
+    (!target.0.is_null() && root == owner).then_some(target)
+}
+
+fn capture_input(buttons: u16, target: Option<HWND>, shift: bool, created: Instant) {
+    let buttons = u32::from(buttons);
+    if buttons
+        & (RI_MOUSE_LEFT_BUTTON_DOWN
+            | RI_MOUSE_RIGHT_BUTTON_DOWN
+            | RI_MOUSE_BUTTON_4_DOWN
+            | RI_MOUSE_BUTTON_5_DOWN)
+        != 0
     {
-        queue.pop_front();
+        CLICK.set(None);
+        return;
     }
-    queue.pop_front().is_some()
+    if buttons & RI_MOUSE_MIDDLE_BUTTON_DOWN != 0 {
+        CLICK.set(target.map(|target| Click {
+            target,
+            created,
+            shift,
+            released: false,
+        }));
+    }
+    if buttons & RI_MOUSE_MIDDLE_BUTTON_UP != 0 {
+        let pressed = CLICK.take();
+        // A callback may already have consumed the press. Its release must
+        // never create a second hint for the next request from that opener.
+        CLICK.set(
+            pressed
+                .filter(|press| {
+                    !press.released
+                        && target == Some(press.target)
+                        && created.saturating_duration_since(press.created) < MAX_AGE
+                })
+                .map(|press| Click {
+                    target: press.target,
+                    created,
+                    shift,
+                    released: true,
+                }),
+        );
+    }
 }
 
-fn shift_down() -> bool {
-    unsafe { (GetKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0 }
+pub(crate) fn foreground(opener: HWND, clicked: bool, fallback: bool) -> bool {
+    take_foreground(clicked, fallback, Instant::now(), |target| {
+        let Some(owner) = OWNER.get() else {
+            return false;
+        };
+        // SAFETY: both calls only query window ownership on the UI thread.
+        let (front, root) = unsafe { (GetForegroundWindow(), GetAncestor(opener, GA_ROOT)) };
+        if owner != front {
+            watch_middle_clicks(None);
+            return false;
+        }
+        owner == root && belongs_to(opener, target)
+    })
 }
 
-/// `middle_clicked` is this request's paired middle press. Shift keeps its
-/// explicit request for the foreground.
-fn effective_foreground(foreground: bool, middle_clicked: bool, shift: bool) -> bool {
-    (shift || !middle_clicked) && foreground
+pub(crate) fn forget_view(opener: HWND) {
+    if CLICK
+        .get()
+        .is_some_and(|click| belongs_to(opener, click.target))
+    {
+        CLICK.set(None);
+    }
+}
+
+fn belongs_to(opener: HWND, target: HWND) -> bool {
+    // SAFETY: IsChild only queries the relationship between native handle values.
+    target == opener || unsafe { IsChild(opener, target) }.as_bool()
+}
+
+fn fresh(created: Instant, now: Instant) -> bool {
+    now.checked_duration_since(created)
+        .is_some_and(|age| age < MAX_AGE)
+}
+
+fn take_foreground(
+    clicked: bool,
+    fallback: bool,
+    now: Instant,
+    matches_opener: impl FnOnce(HWND) -> bool,
+) -> bool {
+    let Some(click) = CLICK.get() else {
+        return fallback;
+    };
+    if !fresh(click.created, now) {
+        CLICK.set(None);
+        return fallback;
+    }
+    if !clicked || !matches_opener(click.target) {
+        return fallback;
+    }
+    CLICK.set(None);
+    click.shift
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_middle_clicked_link_opens_in_the_background() {
-        assert!(!effective_foreground(true, true, false));
+    fn capture(buttons: u16, target: Option<HWND>, shift: bool) {
+        capture_input(buttons, target, shift, Instant::now());
+    }
+
+    fn disposition(opener: HWND, fallback: bool) -> bool {
+        take_foreground(true, fallback, Instant::now(), |target| target == opener)
     }
 
     #[test]
-    fn a_shift_middle_click_keeps_the_requested_foreground() {
-        assert!(effective_foreground(true, true, true));
+    fn queued_click_keeps_its_event_position_and_shift() {
+        let target = HWND(std::ptr::dangling_mut());
+        let event_position = POINT { x: -100, y: 50 };
+        let current_position = POINT { x: 600, y: 50 };
+        for buttons in [RI_MOUSE_MIDDLE_BUTTON_DOWN, RI_MOUSE_MIDDLE_BUTTON_UP] {
+            capture_message(
+                buttons as u16,
+                event_position,
+                true,
+                Duration::from_millis(20),
+                |position| {
+                    assert_eq!(position.x, event_position.x);
+                    assert_ne!(position.x, current_position.x);
+                    Some(target)
+                },
+            );
+        }
+        assert!(disposition(target, false));
     }
 
     #[test]
-    fn a_plain_press_keeps_the_requested_foreground() {
-        assert!(effective_foreground(true, false, false));
+    fn queued_release_expires_from_message_creation() {
+        let target = HWND(std::ptr::dangling_mut());
+        for age in [MAX_AGE, Duration::from_millis(400)] {
+            capture(RI_MOUSE_MIDDLE_BUTTON_DOWN as u16, Some(target), false);
+            capture_message(
+                RI_MOUSE_MIDDLE_BUTTON_UP as u16,
+                POINT::default(),
+                false,
+                age,
+                |_| panic!("an expired event must not look up a target"),
+            );
+            assert!(disposition(target, true));
+            assert!(CLICK.get().is_none());
+        }
     }
 
     #[test]
-    fn a_request_already_in_the_background_stays_there() {
-        assert!(!effective_foreground(false, true, false));
+    fn raw_button_capture_requires_a_matching_press_and_release() {
+        let target = HWND(std::ptr::dangling_mut());
+        for shift in [false, true] {
+            capture(RI_MOUSE_MIDDLE_BUTTON_DOWN as u16, Some(target), shift);
+            assert!(CLICK.get().is_some_and(|click| !click.released));
+            capture(RI_MOUSE_MIDDLE_BUTTON_UP as u16, Some(target), shift);
+            assert!(CLICK.get().is_some_and(|click| click.released));
+            assert_eq!(disposition(target, !shift), shift);
+            assert_eq!(disposition(target, !shift), !shift);
+        }
     }
 
     #[test]
-    fn rapid_middle_clicks_pair_with_their_requests_in_order() {
-        let start = Instant::now();
-        let mut queue = VecDeque::from([start, start + Duration::from_millis(10)]);
-        assert!(take_middle_press(
-            &mut queue,
-            start + Duration::from_millis(500)
-        ));
-        assert!(take_middle_press(
-            &mut queue,
-            start + Duration::from_millis(520)
-        ));
-        assert!(!take_middle_press(
-            &mut queue,
-            start + Duration::from_millis(540)
-        ));
+    fn capture_rejects_other_owners_and_mismatched_targets() {
+        let owner = HWND(std::ptr::dangling_mut());
+        let other = HWND(2_usize as *mut _);
+        assert_eq!(eligible_target(owner, other, owner), Some(other));
+        assert_eq!(eligible_target(owner, other, other), None);
+        assert_eq!(eligible_target(owner, HWND::default(), owner), None);
+        for rejected in [None, Some(other)] {
+            capture(RI_MOUSE_MIDDLE_BUTTON_DOWN as u16, Some(owner), false);
+            capture(RI_MOUSE_MIDDLE_BUTTON_UP as u16, rejected, false);
+            assert!(disposition(owner, true));
+        }
+        capture(RI_MOUSE_MIDDLE_BUTTON_DOWN as u16, None, false);
+        capture(RI_MOUSE_MIDDLE_BUTTON_UP as u16, Some(owner), false);
+        assert!(disposition(owner, true));
     }
 
     #[test]
-    fn a_stale_press_does_not_match_the_request() {
-        let start = Instant::now();
-        let mut queue = VecDeque::from([start]);
-        assert!(!take_middle_press(
-            &mut queue,
-            start + GESTURE_WINDOW + Duration::from_millis(1)
-        ));
+    fn another_button_cancels_pressed_and_released_middle_clicks() {
+        let target = HWND(std::ptr::dangling_mut());
+        for cancel in [
+            RI_MOUSE_LEFT_BUTTON_DOWN,
+            RI_MOUSE_RIGHT_BUTTON_DOWN,
+            RI_MOUSE_BUTTON_4_DOWN,
+            RI_MOUSE_BUTTON_5_DOWN,
+        ] {
+            capture(RI_MOUSE_MIDDLE_BUTTON_DOWN as u16, Some(target), false);
+            capture(cancel as u16, Some(target), false);
+            assert!(disposition(target, true));
+            capture(RI_MOUSE_MIDDLE_BUTTON_UP as u16, Some(target), false);
+            assert!(disposition(target, true));
+            capture(RI_MOUSE_MIDDLE_BUTTON_DOWN as u16, Some(target), false);
+            capture(RI_MOUSE_MIDDLE_BUTTON_UP as u16, Some(target), false);
+            capture(cancel as u16, Some(target), false);
+            assert!(disposition(target, true));
+        }
     }
 
     #[test]
-    fn a_request_without_a_mouse_press_keeps_wry_answer() {
-        let start = Instant::now();
-        let mut queue = VecDeque::new();
-        assert!(!take_middle_press(&mut queue, start));
-        assert!(effective_foreground(true, false, false));
+    fn released_middle_click_still_opens_in_background() {
+        let target = HWND(std::ptr::dangling_mut());
+        capture(RI_MOUSE_MIDDLE_BUTTON_DOWN as u16, Some(target), false);
+        capture(RI_MOUSE_MIDDLE_BUTTON_UP as u16, Some(target), false);
+        assert!(!disposition(target, true));
+        assert!(disposition(target, true));
+    }
+
+    #[test]
+    fn shift_middle_click_opens_in_foreground() {
+        let target = HWND(std::ptr::dangling_mut());
+        capture(RI_MOUSE_MIDDLE_BUTTON_DOWN as u16, Some(target), false);
+        capture(RI_MOUSE_MIDDLE_BUTTON_UP as u16, Some(target), true);
+        assert!(disposition(target, false));
+    }
+
+    #[test]
+    fn stale_or_missing_click_preserves_native_disposition() {
+        let target = HWND(std::ptr::dangling_mut());
+        let created = Instant::now();
+        for released in [false, true] {
+            CLICK.set(Some(Click {
+                target,
+                created,
+                shift: false,
+                released,
+            }));
+            assert!(take_foreground(true, true, created + MAX_AGE, |_| true));
+            assert!(CLICK.get().is_none());
+            assert!(!take_foreground(false, false, created, |_| true));
+        }
+    }
+
+    #[test]
+    fn timed_out_press_cannot_create_a_receipt_on_release() {
+        let target = HWND(std::ptr::dangling_mut());
+        let pressed = Instant::now();
+        capture_input(
+            RI_MOUSE_MIDDLE_BUTTON_DOWN as u16,
+            Some(target),
+            false,
+            pressed,
+        );
+        capture_input(
+            RI_MOUSE_MIDDLE_BUTTON_UP as u16,
+            Some(target),
+            false,
+            pressed + MAX_AGE,
+        );
+        assert!(CLICK.get().is_none());
+    }
+
+    #[test]
+    fn click_is_consumed_once() {
+        let target = HWND::default();
+        CLICK.set(Some(Click {
+            target,
+            created: Instant::now(),
+            shift: false,
+            released: true,
+        }));
+        assert!(!disposition(target, true));
+        assert!(disposition(target, true));
+    }
+
+    #[test]
+    fn click_for_another_view_preserves_native_disposition() {
+        let target = HWND(std::ptr::dangling_mut());
+        let other = HWND(2_usize as *mut _);
+        for released in [false, true] {
+            capture(RI_MOUSE_MIDDLE_BUTTON_DOWN as u16, Some(target), false);
+            if released {
+                capture(RI_MOUSE_MIDDLE_BUTTON_UP as u16, Some(target), false);
+            }
+            assert!(disposition(other, true));
+            assert!(!disposition(target, true));
+        }
+    }
+
+    #[test]
+    fn foreground_updates_only_clear_input_when_the_owner_changes() {
+        let owner = HWND(std::ptr::dangling_mut());
+        watch_middle_clicks(Some(owner));
+        capture(RI_MOUSE_MIDDLE_BUTTON_DOWN as u16, Some(owner), false);
+        watch_middle_clicks(Some(owner));
+        assert_eq!(CLICK.get().map(|click| click.target), Some(owner));
+        watch_middle_clicks(None);
+        assert!(CLICK.get().is_none());
+    }
+
+    #[test]
+    fn foreground_refusal_cannot_create_a_receipt() {
+        let owner = HWND(std::ptr::dangling_mut());
+        let other = HWND(2_usize as *mut _);
+        watch_middle_clicks(Some(owner));
+        capture(RI_MOUSE_MIDDLE_BUTTON_DOWN as u16, Some(owner), false);
+        watch_middle_clicks(Some(other));
+        capture(
+            RI_MOUSE_MIDDLE_BUTTON_UP as u16,
+            eligible_target(other, owner, owner),
+            false,
+        );
+        assert!(disposition(owner, true));
+        assert!(CLICK.get().is_none());
+    }
+
+    #[test]
+    fn teardown_clears_pressed_and_released_input() {
+        let owner = HWND(std::ptr::dangling_mut());
+        for released in [false, true] {
+            watch_middle_clicks(Some(owner));
+            capture(RI_MOUSE_MIDDLE_BUTTON_DOWN as u16, Some(owner), false);
+            if released {
+                capture(RI_MOUSE_MIDDLE_BUTTON_UP as u16, Some(owner), false);
+            }
+            watch_middle_clicks(None);
+            assert!(CLICK.get().is_none());
+            assert!(disposition(owner, true));
+            capture(RI_MOUSE_MIDDLE_BUTTON_UP as u16, Some(owner), false);
+            assert!(disposition(owner, true));
+        }
+    }
+
+    #[test]
+    fn request_before_release_consumes_the_press_once() {
+        let owner = HWND(std::ptr::dangling_mut());
+        for shift in [false, true] {
+            capture(RI_MOUSE_MIDDLE_BUTTON_DOWN as u16, Some(owner), shift);
+            assert_eq!(disposition(owner, !shift), shift);
+            assert_eq!(disposition(owner, !shift), !shift);
+            capture(RI_MOUSE_MIDDLE_BUTTON_UP as u16, Some(owner), shift);
+            assert_eq!(disposition(owner, !shift), !shift);
+        }
+    }
+
+    #[test]
+    fn automatic_request_leaves_the_hint_for_a_clicked_request() {
+        let owner = HWND(std::ptr::dangling_mut());
+        capture(RI_MOUSE_MIDDLE_BUTTON_DOWN as u16, Some(owner), false);
+        assert!(take_foreground(false, true, Instant::now(), |_| {
+            panic!("an automatic request must not match a click")
+        }));
+        assert!(!disposition(owner, true));
+    }
+
+    #[test]
+    fn closing_the_view_clears_its_hint() {
+        let target = HWND(std::ptr::dangling_mut());
+        let other = HWND(2_usize as *mut _);
+        for released in [false, true] {
+            capture(RI_MOUSE_MIDDLE_BUTTON_DOWN as u16, Some(target), false);
+            if released {
+                capture(RI_MOUSE_MIDDLE_BUTTON_UP as u16, Some(target), false);
+            }
+            forget_view(other);
+            assert!(CLICK.get().is_some());
+            forget_view(target);
+            assert!(disposition(target, true));
+            capture(RI_MOUSE_MIDDLE_BUTTON_UP as u16, Some(target), false);
+            assert!(disposition(target, true));
+        }
+    }
+
+    #[test]
+    fn two_rapid_clicks_are_consumed_with_either_callback_order() {
+        let owner = HWND(std::ptr::dangling_mut());
+        capture(RI_MOUSE_MIDDLE_BUTTON_DOWN as u16, Some(owner), false);
+        assert!(!disposition(owner, true));
+        capture(RI_MOUSE_MIDDLE_BUTTON_UP as u16, Some(owner), false);
+        capture(RI_MOUSE_MIDDLE_BUTTON_DOWN as u16, Some(owner), true);
+        capture(RI_MOUSE_MIDDLE_BUTTON_UP as u16, Some(owner), true);
+        assert!(disposition(owner, false));
+        assert!(!disposition(owner, false));
+    }
+
+    #[test]
+    fn rapid_clicks_replace_unclaimed_receipts_and_remain_single_use() {
+        let owner = HWND(std::ptr::dangling_mut());
+        for shift in [false, true, false, true] {
+            capture(RI_MOUSE_MIDDLE_BUTTON_DOWN as u16, Some(owner), !shift);
+            capture(RI_MOUSE_MIDDLE_BUTTON_UP as u16, Some(owner), !shift);
+            capture(RI_MOUSE_MIDDLE_BUTTON_DOWN as u16, Some(owner), shift);
+            capture(RI_MOUSE_MIDDLE_BUTTON_UP as u16, Some(owner), shift);
+            assert_eq!(disposition(owner, !shift), shift);
+            assert_eq!(disposition(owner, !shift), !shift);
+        }
     }
 }

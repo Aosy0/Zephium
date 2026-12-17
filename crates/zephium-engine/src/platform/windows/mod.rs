@@ -30,12 +30,12 @@ mod certificates;
 mod content_filter;
 mod find;
 mod leftover_processes;
+pub(crate) mod middle_click;
 pub use leftover_processes::{
     browser_process_record, generation_report_lines, WindowsLeftoverProcesses,
 };
+pub use middle_click::{record_middle_click, watch_middle_clicks};
 mod http_auth;
-// Recognises the middle-click that asked for a new native tab.
-pub(crate) mod middle_click;
 pub(crate) use certificates::clear_certificate_decisions;
 pub(crate) use find::{find, FindReport, FindSession};
 pub(crate) use http_auth::BasicAuthResponder;
@@ -2209,8 +2209,6 @@ pub fn install_accelerators(
     sink: Arc<dyn Fn(EngineEvent) + Send + Sync>,
     item: impl Fn() -> zephium_core::ids::ItemId + 'static,
 ) -> windows_core::Result<Option<AcceleratorRegistration>> {
-    // The view's own mouse input is what opens a middle-clicked link.
-    middle_click::ensure_tracking();
     let controller = view.controller();
     let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |controller, args| {
         let Some(args) = args else {
