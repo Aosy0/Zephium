@@ -1,6 +1,8 @@
 // Only unambiguous host names override a scheme with a numeric payload.
 const HOST_PORT = /^(?:localhost|[\w-]+(?:\.[\w-]+)+):\d+(?:[/?#]|$)/iu;
 const SCHEME = /^[a-z][a-z0-9+.-]*:/iu;
+// Notes links and Work placement only open these destinations.
+const ALLOWED_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
 
 /** Keep the spelling for Markdown and the parsed URL for browser navigation. */
 export function parseLinkAddress(raw: string) {
@@ -9,6 +11,7 @@ export function parseLinkAddress(raw: string) {
   const href = SCHEME.test(text) && !HOST_PORT.test(text) ? text : `https://${text}`;
   try {
     const url = new URL(href);
+    if (!ALLOWED_PROTOCOLS.has(url.protocol)) return null;
     // Chromium can accept a space in the host and encode it as %20.
     return url.hostname.includes("%20") ? null : { href, url };
   } catch {
