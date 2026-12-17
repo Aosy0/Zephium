@@ -235,7 +235,7 @@ fn forged_runtime_ids_cannot_cross_the_focused_space_or_profile() {
 }
 
 #[test]
-fn selection_search_from_a_split_keeps_the_group_showing() {
+fn selection_search_from_a_split_focuses_the_result() {
     let (mut shell, engine, screen) = setup();
     shell.handle(Command::Bootstrap);
     let first = active_id(&screen);
@@ -255,14 +255,16 @@ fn selection_search_from_a_split_keeps_the_group_showing() {
     });
     assert_eq!(engine.last_layout().len(), 2);
 
-    // A selection search from a split member opens in the background: the
-    // group keeps showing and focus stays where it was.
+    // A selection search from a split member comes to the front as its own
+    // tab; the split group stays available when a member is selected again.
     shell.handle(Command::Engine(EngineEvent::NewWindowRequested {
         id: second,
         url: "https://wikipedia.org/".into(),
     }));
-    assert_eq!(engine.last_layout().len(), 2);
-    assert_eq!(active_id(&screen), second);
+    let result = active_id(&screen);
+    assert_ne!(result, first);
+    assert_ne!(result, second);
+    assert_eq!(engine.last_layout(), vec![result.to_string()]);
 
     // returning to a member restores the whole group
     shell.handle(Command::Activate(first));
@@ -552,7 +554,7 @@ fn consecutive_background_tabs_keep_their_opening_order_behind_the_source() {
 }
 
 #[test]
-fn selection_search_opens_in_background_behind_the_source_in_order() {
+fn selection_search_opens_results_in_order_and_focuses_the_latest() {
     let (mut shell, engine, screen) = setup();
     shell.handle(Command::Bootstrap);
     let source = active_id(&screen);
@@ -563,11 +565,6 @@ fn selection_search_opens_in_background_behind_the_source_in_order() {
             url: format!("https://www.google.com/search?q={query}"),
         }));
     }
-    assert_eq!(
-        active_id(&screen),
-        source,
-        "a search result must not steal focus"
-    );
     let space = shell.windows.focused().unwrap().space;
     let roots = shell.items.roots(Placement::Space {
         space,
@@ -575,6 +572,11 @@ fn selection_search_opens_in_background_behind_the_source_in_order() {
     });
     assert_eq!(roots.len(), 3);
     assert_eq!(roots[0], source);
+    assert_eq!(
+        active_id(&screen),
+        roots[2],
+        "the latest search result takes focus"
+    );
     let calls = engine.calls();
     assert!(
         calls.iter().any(|call| call

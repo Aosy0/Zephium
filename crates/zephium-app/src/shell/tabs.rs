@@ -1028,8 +1028,8 @@ impl Shell {
     }
 
     /// A selection search (the engine's only NewWindowRequested) lands as a
-    /// new background Today tab behind its source's trailing opened tabs,
-    /// routed through the same navigation policy. The source stays active.
+    /// new Today tab behind its source's trailing opened tabs, routed through
+    /// the same navigation policy, and takes focus.
     pub(super) fn open_linked_tab(&mut self, source: ItemId, url: &str) {
         if self.mini_window_of(source).is_some() {
             if !self.open_linked_mini(source, url) {
@@ -1061,8 +1061,9 @@ impl Shell {
         );
         let next = self.linked_next(placement, source, id);
         self.items.move_tab_to_root(id, placement, next);
-        let fx = self.items.navigate(id, url);
-        self.commit(fx);
+        let mut effects = self.focus_tab(id);
+        effects.extend(self.items.navigate(id, url));
+        self.commit(effects);
     }
 
     /// A new Today tab of `space` for an ordinary web page, right after
