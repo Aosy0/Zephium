@@ -888,6 +888,32 @@ impl Shell {
         mutation_result(native)
     }
 
+    /// The root a tab opened from `source` belongs behind: the last of the
+    /// trailing run of roots opened from the same source, so consecutive
+    /// background tabs keep their opening order instead of stacking in
+    /// reverse right behind the source. `child` itself ends the run.
+    fn linked_next(&self, placement: Placement, source: ItemId, child: ItemId) -> Option<ItemId> {
+        let roots = self.items.roots(placement);
+        let start = roots.iter().position(|id| *id == source)?;
+        let mut anchor = source;
+        for id in roots.iter().skip(start + 1) {
+            if *id == child {
+                break;
+            }
+            if self
+                .native_openers
+                .get(id)
+                .is_some_and(|opener| opener.source == source)
+            {
+                anchor = *id;
+            } else {
+                break;
+            }
+        }
+        let at = roots.iter().position(|id| *id == anchor)?;
+        roots.get(at + 1).copied().filter(|next| *next != child)
+    }
+
     pub(super) fn adopt_linked_native_tab(
         &mut self,
         source: ItemId,
@@ -936,12 +962,7 @@ impl Shell {
             space,
             section: SpaceSection::Today,
         };
-        let siblings = self.items.roots(placement);
-        let next = siblings
-            .iter()
-            .position(|id| *id == source)
-            .and_then(|index| siblings.get(index + 1))
-            .copied();
+        let next = self.linked_next(placement, source, child);
         self.items.move_tab_to_root(child, placement, next);
         // Keep the source selected while the native response is unresolved.
         // A download never presents a document and therefore never selects
@@ -1006,10 +1027,9 @@ impl Shell {
         self.commit(effects);
     }
 
-    /// `x`/`y` are window coords (the desktop layer normalizes per platform).
-    /// window.open / target=_blank lands as a new Today tab next to its
-    /// source, routed through the same navigation policy. The split group
-    /// survives: the new tab shows alone, the group stays a tab away.
+    /// A selection search (the engine's only NewWindowRequested) lands as a
+    /// new Today tab behind its source's trailing opened tabs, routed through
+    /// the same navigation policy, and takes focus.
     pub(super) fn open_linked_tab(&mut self, source: ItemId, url: &str) {
         if self.mini_window_of(source).is_some() {
             if !self.open_linked_mini(source, url) {
@@ -1025,18 +1045,25 @@ impl Shell {
             return;
         }
         let id = ItemId::generate();
-        if !self.items.insert_tab(
-            id,
-            Placement::Space {
-                space,
-                section: SpaceSection::Today,
-            },
-        ) {
+        let placement = Placement::Space {
+            space,
+            section: SpaceSection::Today,
+        };
+        if !self.items.insert_tab(id, placement) {
             return;
         }
-        let mut fx = self.focus_tab(id);
-        fx.extend(self.items.navigate(id, url));
-        self.commit(fx);
+        self.native_openers.insert(
+            id,
+            NativeOpener {
+                source,
+                activate_when_presentable: false,
+            },
+        );
+        let next = self.linked_next(placement, source, id);
+        self.items.move_tab_to_root(id, placement, next);
+        let mut effects = self.focus_tab(id);
+        effects.extend(self.items.navigate(id, url));
+        self.commit(effects);
     }
 
     /// A new Today tab of `space` for an ordinary web page, right after

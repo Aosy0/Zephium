@@ -34,6 +34,8 @@ type Arrival = { element: HTMLElement; enter: "rise" | "grow" };
 const running = new WeakMap<Element, Animation[]>();
 const VIEW_MARGIN = 120;
 const MAX_MOVES = 40;
+/** Past this many rows a list is scrolled history, not a list being edited. */
+const MAX_ROWS = 200;
 let departures = new Map<string, Departure>();
 let arrivals = new Map<string, Arrival>();
 let scheduled = false;
@@ -223,8 +225,15 @@ export class ListMotion {
       this.#before = null;
       return;
     }
+    const elements = children(container);
+    // Measuring every row of a thousand twice per change costs more than the
+    // motion is worth; such a list settles in place.
+    if (elements.length > MAX_ROWS) {
+      this.#before = null;
+      return;
+    }
     const before = new Map<string, Before>();
-    for (const element of children(container)) {
+    for (const element of elements) {
       const rect = visibleRect(element);
       const key = element.getAttribute(KEY);
       if (rect && key) before.set(key, { element, rect });

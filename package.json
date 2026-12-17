@@ -8,7 +8,8 @@
     "dev": "pnpm -C desktop dev",
     "build": "pnpm -C desktop build",
     "frame:dev": "pnpm -C frame dev",
-    "frame:build": "pnpm -C frame build"
+    "frame:build": "pnpm -C frame build",
+    "perf": "node scripts/perf.mjs"
   },
   "packageManager": "pnpm@11.17.0"
 }

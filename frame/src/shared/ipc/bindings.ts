@@ -534,6 +534,11 @@ export const commands = {
 	uiInfo: () => __TAURI_INVOKE<UiInfo>("ui_info"),
 	uiReady: () => __TAURI_INVOKE<boolean>("ui_ready"),
 	captionReplay: () => __TAURI_INVOKE<void>("caption_replay"),
+	/**
+	 *  The frame's band draws the window's own buttons, so the native caption
+	 *  stands down while the band is on screen.
+	 */
+	setCaptionFrame: (drawn: boolean) => __TAURI_INVOKE<void>("set_caption_frame", { drawn }),
 	menuPopup: (x: number | null, y: number | null) => __TAURI_INVOKE<boolean>("menu_popup", { x, y }),
 	addMenuPopup: (x: number | null, y: number | null, canSplit: boolean) => __TAURI_INVOKE<boolean>("add_menu_popup", { x, y, canSplit }),
 	tabMenuPopup: (id: string, x: number | null, y: number | null, context: TabMenuContext) => __TAURI_INVOKE<boolean>("tab_menu_popup", { id, x, y, context }),
@@ -724,6 +729,7 @@ export const commands = {
 
 /** Events */
 export const events = {
+	activeTabChanged: makeEvent<ActiveTabChanged>("active-tab-changed"),
 	blockerStatusChanged: makeEvent<BlockerStatusChanged>("blocker-status-changed"),
 	browserCredentialCapabilityChanged: makeEvent<BrowserCredentialCapabilityChanged>("browser-credential-capability-changed"),
 	downloadsChanged: makeEvent<DownloadsChanged>("downloads-changed"),
@@ -1027,6 +1033,17 @@ export type AccountV1 = {
 	notice: AccountNoticeV1 | null,
 	/**  Hosted calls whose charge was not confirmed when they ended. */
 	unsettled: AccountRequestV1[],
+};
+
+export type ActiveTabChanged = ActiveTabState;
+
+/**
+ *  The focused window's active tab alone. Switching between already-projected
+ *  tabs needs no full snapshot.
+ */
+export type ActiveTabState = {
+	projection_revision: string,
+	active: string | null,
 };
 
 /**
@@ -3375,6 +3392,8 @@ export type TabMenuContext = {
 	/**  A web page is loaded, so it can be copied, duplicated or bookmarked. */
 	page: boolean,
 	can_split: boolean,
+	/**  A background web page still has a live view that can be released. */
+	can_discard: boolean,
 	essential: boolean,
 	/**  Other open tabs exist to close. */
 	others: boolean,

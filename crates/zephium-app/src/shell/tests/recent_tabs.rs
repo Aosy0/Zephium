@@ -246,19 +246,29 @@ fn a_tab_is_captured_while_in_front_never_after_the_switch_hides_it() {
     }
     assert_eq!(shell.read_tab_preview(window, second, 1), Some(vec![2]));
 
-    // Leaving it keeps what was taken in front; the tab come to is taken.
+    // Leaving it keeps what was taken in front; the tab come to is still
+    // behind the one this commit is about to hide, so it is not taken.
     shell.handle(Command::Activate(first));
     while let Some(command) = queue.try_recv() {
         shell.handle(command);
     }
     assert_eq!(captures(second), 1);
-    assert_eq!(captures(first), 1);
-    let done = engine.tab_preview_completions.lock().unwrap().remove(0);
-    done(None);
+    assert_eq!(captures(first), 0);
+    assert!(engine.tab_preview_completions.lock().unwrap().is_empty());
+
+    // Switching back leaves first in front, the moment it can be taken.
+    shell.handle(Command::Activate(second));
     while let Some(command) = queue.try_recv() {
         shell.handle(command);
     }
-    assert_eq!(shell.read_tab_preview(window, second, 1), Some(vec![2]));
+    assert_eq!(captures(first), 1);
+    let done = engine.tab_preview_completions.lock().unwrap().remove(0);
+    done(Some(vec![1]));
+    while let Some(command) = queue.try_recv() {
+        shell.handle(command);
+    }
+    // The tab come to was request 2: one capture had already been taken.
+    assert_eq!(shell.read_tab_preview(window, first, 2), Some(vec![1]));
 }
 
 #[test]

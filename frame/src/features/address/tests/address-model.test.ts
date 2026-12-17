@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest";
 import { addressSecurity, editingAddress, restingAddress } from "../lib/address-model";
 
 describe("address presentation", () => {
-  it("shows only the host while browser chrome is at rest", () => {
+  it("shows the complete authoritative URL while browser chrome is at rest", () => {
     expect(restingAddress("https://docs.example.com:8443/guide?q=1#top")).toBe(
-      "docs.example.com:8443",
+      "https://docs.example.com:8443/guide?q=1#top",
     );
   });
 
-  it("preserves the complete authoritative URL only for explicit editing", () => {
+  it("preserves the complete authoritative URL for explicit editing", () => {
     const url = "https://example.com/path?q=1";
     expect(editingAddress(url)).toBe(url);
   });

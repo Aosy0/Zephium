@@ -235,7 +235,7 @@ fn forged_runtime_ids_cannot_cross_the_focused_space_or_profile() {
 }
 
 #[test]
-fn linked_tab_shows_alone_and_split_group_survives() {
+fn selection_search_from_a_split_focuses_the_result() {
     let (mut shell, engine, screen) = setup();
     shell.handle(Command::Bootstrap);
     let first = active_id(&screen);
@@ -255,12 +255,16 @@ fn linked_tab_shows_alone_and_split_group_survives() {
     });
     assert_eq!(engine.last_layout().len(), 2);
 
-    // page JS opens a link: the popup shows alone
+    // A selection search from a split member comes to the front as its own
+    // tab; the split group stays available when a member is selected again.
     shell.handle(Command::Engine(EngineEvent::NewWindowRequested {
         id: second,
         url: "https://wikipedia.org/".into(),
     }));
-    assert_eq!(engine.last_layout().len(), 1);
+    let result = active_id(&screen);
+    assert_ne!(result, first);
+    assert_ne!(result, second);
+    assert_eq!(engine.last_layout(), vec![result.to_string()]);
 
     // returning to a member restores the whole group
     shell.handle(Command::Activate(first));
@@ -519,6 +523,77 @@ fn native_close_request_only_closes_an_owned_child() {
     }));
     assert!(shell.items.get(child).is_none());
     assert_eq!(active_id(&screen), source);
+}
+
+#[test]
+fn consecutive_background_tabs_keep_their_opening_order_behind_the_source() {
+    let (mut shell, _, screen) = setup();
+    shell.handle(Command::Bootstrap);
+    let source = active_id(&screen);
+    navigate_and_commit(&mut shell, source, "example.com");
+    let mut children = Vec::new();
+    for _ in 0..3 {
+        let child = ItemId::generate();
+        shell.handle(Command::Engine(EngineEvent::NativeTabOpened {
+            id: source,
+            child,
+            foreground: false,
+            adoption: zephium_core::ports::engine::NativeTabAdoption::new(|_| {}),
+        }));
+        children.push(child);
+    }
+    assert_eq!(active_id(&screen), source);
+    let space = shell.windows.focused().unwrap().space;
+    let roots = shell.items.roots(Placement::Space {
+        space,
+        section: SpaceSection::Today,
+    });
+    let mut expected = vec![source];
+    expected.extend(children);
+    assert_eq!(roots, expected);
+}
+
+#[test]
+fn selection_search_opens_results_in_order_and_focuses_the_latest() {
+    let (mut shell, engine, screen) = setup();
+    shell.handle(Command::Bootstrap);
+    let source = active_id(&screen);
+    navigate_and_commit(&mut shell, source, "example.com");
+    for query in ["zephium", "rust"] {
+        shell.handle(Command::Engine(EngineEvent::NewWindowRequested {
+            id: source,
+            url: format!("https://www.google.com/search?q={query}"),
+        }));
+    }
+    let space = shell.windows.focused().unwrap().space;
+    let roots = shell.items.roots(Placement::Space {
+        space,
+        section: SpaceSection::Today,
+    });
+    assert_eq!(roots.len(), 3);
+    assert_eq!(roots[0], source);
+    assert_eq!(
+        active_id(&screen),
+        roots[2],
+        "the latest search result takes focus"
+    );
+    let calls = engine.calls();
+    assert!(
+        calls.iter().any(|call| call
+            == &format!(
+                "create {} https://www.google.com/search?q=zephium [default]",
+                roots[1]
+            )),
+        "{calls:?}"
+    );
+    assert!(
+        calls.iter().any(|call| call
+            == &format!(
+                "create {} https://www.google.com/search?q=rust [default]",
+                roots[2]
+            )),
+        "{calls:?}"
+    );
 }
 
 #[test]
@@ -1288,4 +1363,56 @@ fn closing_one_private_tab_hands_over_to_another() {
 
     assert_eq!(active_id(&screen), first);
     assert!(shell.incognito_profile(focused_scope(&shell).0));
+}
+
+#[test]
+fn closing_a_split_pane_passes_its_successor_as_active_layout_target() {
+    let (mut shell, engine, screen) = setup();
+    shell.handle(Command::Bootstrap);
+    let first = active_id(&screen);
+    shell.handle(Command::Navigate {
+        id: first,
+        input: "https://a.example".into(),
+    });
+    shell.handle(Command::Open);
+    let second = active_id(&screen);
+    shell.handle(Command::Navigate {
+        id: second,
+        input: "https://b.example".into(),
+    });
+    shell.handle(Command::Open);
+    let third = active_id(&screen);
+    shell.handle(Command::Navigate {
+        id: third,
+        input: "https://c.example".into(),
+    });
+
+    shell.windows.focused_mut().unwrap().splits = Some(Pane::Branch {
+        axis: Axis::Row,
+        ratio: 0.33,
+        a: Box::new(Pane::leaf(first)),
+        b: Box::new(Pane::Branch {
+            axis: Axis::Row,
+            ratio: 0.5,
+            a: Box::new(Pane::leaf(second)),
+            b: Box::new(Pane::leaf(third)),
+        }),
+    });
+    shell.handle(Command::Activate(second));
+    assert_eq!(
+        engine.layout_actives.lock().unwrap().last().copied(),
+        Some(Some(second))
+    );
+
+    shell.handle(Command::Close(second));
+
+    assert_eq!(active_id(&screen), third);
+    assert_eq!(
+        engine.last_layout(),
+        vec![first.to_string(), third.to_string()]
+    );
+    assert_eq!(
+        engine.layout_actives.lock().unwrap().last().copied(),
+        Some(Some(third))
+    );
 }

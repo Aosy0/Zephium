@@ -24,6 +24,8 @@ const HIDE: usize = ID + 1;
 const FADE: usize = ID + 2;
 const CLOSE_SETTLED: usize = ID + 3;
 const REVEAL: usize = ID + 4;
+// The caption is held back until the owner has finished animating a state change.
+const STATE_SETTLED: usize = ID + 5;
 // How far down from the window's top the pointer asks for the caption over a
 // page: the gutter and a little of the page, not a page's own top bar.
 const TOP_REACH: f64 = 12.0;
@@ -72,6 +74,9 @@ pub enum Suppression {
     Content = 1,
     /// The person made the window itself fullscreen.
     Window = 2,
+    /// The frame draws the buttons in its own band, so the caption stands
+    /// down rather than hover and press beside them.
+    Frame = 4,
 }
 struct State {
     // The chrome told when the caption comes and goes.
@@ -80,6 +85,12 @@ struct State {
     strip: HWND,
     edge: HWND,
     buttons: [HWND; 3],
+    // The person asked the page to move down while the caption is out. Off
+    // leaves the page in place and stands the caption over it.
+    shift: bool,
+    // The band the frame reserves above the page, so a revealed caption stands
+    // below it instead of over it. Logical pixels from the window's top.
+    top: f64,
     expanded: bool,
     suppressed: bool,
     suppressions: u8,
@@ -200,6 +211,8 @@ pub fn install(window: &WebviewWindow) -> bool {
             strip,
             edge,
             buttons,
+            shift: false,
+            top: 0.0,
             expanded: false,
             suppressed: false,
             suppressions: 0,
@@ -306,6 +319,50 @@ pub fn set_page_left(window: &WebviewWindow, page_left: Option<f64>) {
         if let Some(state) = state_of(window) {
             if (*state).page_left != page_left {
                 (*state).page_left = page_left;
+                layout(state);
+            }
+        }
+    }
+}
+
+/// Lets a revealed caption move the page down, or leaves the page in place
+/// under it. Runs on the window's UI thread.
+pub fn set_shift_enabled(window: &WebviewWindow, enabled: bool) {
+    // SAFETY: see state_of.
+    unsafe {
+        if let Some(state) = state_of(window) {
+            if (*state).shift == enabled {
+                return;
+            }
+            (*state).shift = enabled;
+            layout(state);
+        }
+    }
+}
+
+/// The caption's own height in logical pixels, so the chrome above the page
+/// can place it inside the band the frame reserves.
+pub fn height() -> f64 {
+    paint::HEIGHT
+}
+
+/// Keeps the caption where the frame puts it for an address field above the
+/// page: in that band it stands from the start, instead of waiting for the
+/// pointer. Runs on the window's UI thread.
+pub fn set_top(window: &WebviewWindow, top: f64) {
+    // SAFETY: see state_of.
+    unsafe {
+        if let Some(state) = state_of(window) {
+            if (*state).top != top {
+                (*state).top = top;
+                if top <= 0.0 {
+                    // Back in the sidebar the caption waits for the page's top
+                    // again, so it withdraws here without a fade.
+                    (*state).expanded = false;
+                    (*state).opacity = 0;
+                    stop_motion(state);
+                    announce(state, false, 0);
+                }
                 layout(state);
             }
         }
@@ -423,6 +480,7 @@ unsafe fn render(p: *mut State) -> bool {
     let _ = GetClientRect((*p).owner, &mut rect);
     let mut origin = POINT::default();
     let _ = ClientToScreen((*p).owner, &mut origin);
+    let top = ((*p).top * f64::from(dpi) / 96.0).round() as i32;
     let shown = (height as f64 * f64::from((*p).opacity) / 255.0).round() as i32;
     let foreground = GetForegroundWindow();
     let index = |hwnd| (*p).buttons.iter().position(|button| *button == hwnd);
@@ -452,7 +510,7 @@ unsafe fn render(p: *mut State) -> bool {
         (*p).strip,
         POINT {
             x: origin.x + rect.right - width,
-            y: origin.y,
+            y: origin.y + top,
         },
         shown,
         (*p).opacity,
@@ -465,6 +523,35 @@ unsafe fn render(p: *mut State) -> bool {
     }
     ok
 }
+
+/// The page's displacement and the caption's band at this fade: the page's
+/// travel while it moves down, the caption's own height while it only fades
+/// over a stationary page.
+fn reveal_band(shift: bool, opacity: u8, height: i32) -> (i32, i32) {
+    let progress = f64::from(opacity) / 255.0;
+    let displacement = if shift {
+        (height as f64 * progress).round() as i32
+    } else {
+        0
+    };
+    let shown = if shift {
+        displacement
+    } else if opacity > 0 {
+        height
+    } else {
+        0
+    };
+    (displacement, shown)
+}
+
+/// Whether the caption stands in the band the frame keeps above the page for
+/// an address field. The band is reserved only then, so the caption's own
+/// place says it, and it need not wait for the pointer.
+fn pinned(p: *mut State) -> bool {
+    // SAFETY: callers hold this module's own live state on the UI thread.
+    unsafe { (*p).top > 0.0 }
+}
+
 unsafe fn layout(p: *mut State) {
     if (*p).laying_out {
         return;
@@ -484,6 +571,7 @@ unsafe fn layout(p: *mut State) {
         .clamp(0, (rect.right - controls_width).max(0));
     let mut origin = POINT::default();
     let _ = ClientToScreen(owner, &mut origin);
+    let top = ((*p).top * scale).round() as i32;
     // Owned popup z-order follows the owner. Hover may reveal an inactive
     // window, but must never raise it over another application's foreground.
     let show = !(*p).changing_state
@@ -506,19 +594,31 @@ unsafe fn layout(p: *mut State) {
         stop_motion(p);
         let _ = KillTimer(Some((*p).strip), HIDE);
         announce(p, false, 0);
+    } else if pinned(p) {
+        // The band above the page is the caption's own place: it stands there
+        // from the start, so it neither waits for the pointer nor fades away
+        // from the window's own buttons.
+        (*p).expanded = true;
+        (*p).opacity = 255;
+        stop_motion(p);
+        announce(p, false, 0);
     }
-    let progress = f64::from((*p).opacity) / 255.0;
-    let displacement = (height as f64 * progress).round() as i32;
+    let pin = pinned(p);
+    let (displacement, shown) = if pin {
+        (0, height)
+    } else {
+        reveal_band((*p).shift, (*p).opacity, height)
+    };
     zephium_engine::set_window_caption_offset(
         owner.0 as isize,
-        if (*p).page_left.is_some() {
+        if !pin && (*p).page_left.is_some() {
             displacement as f64 / scale
         } else {
             0.0
         },
-        (*p).page_left.is_some() && (*p).opacity > 0 && (*p).opacity < 255,
+        !pin && (*p).page_left.is_some() && (*p).opacity > 0 && (*p).opacity < 255,
     );
-    let geometry = (origin.x, origin.y, rect.right, left, displacement, dpi);
+    let geometry = (origin.x, origin.y + top, rect.right, left, shown, dpi);
     if (*p).geometry != Some(geometry) {
         (*p).geometry = Some(geometry);
         let reveal_height = (8.0 * scale).round() as i32;
@@ -526,19 +626,31 @@ unsafe fn layout(p: *mut State) {
             (*p).edge,
             None,
             origin.x,
-            origin.y,
+            origin.y + top,
             rect.right.max(1),
             height.max(reveal_height),
             SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER,
         );
-        let region = CreateRectRgn(0, 0, rect.right.max(1), reveal_height);
-        let band = CreateRectRgn(left, 0, rect.right.max(1), displacement);
-        let _ = CombineRgn(Some(region), Some(region), Some(band), RGN_OR);
-        let _ = DeleteObject(band.into());
+        let region = if pin {
+            // The band belongs to the page and the field the frame draws in
+            // it: only the caption's own column takes input.
+            CreateRectRgn(
+                (rect.right - controls_width).max(0),
+                0,
+                rect.right.max(1),
+                height,
+            )
+        } else {
+            let region = CreateRectRgn(0, 0, rect.right.max(1), reveal_height);
+            let band = CreateRectRgn(left, 0, rect.right.max(1), shown);
+            let _ = CombineRgn(Some(region), Some(region), Some(band), RGN_OR);
+            let _ = DeleteObject(band.into());
+            region
+        };
         // Where the controls stand is theirs while they are out or on their
         // way. Away, the corner beneath belongs to the page: its own menu or
         // New Tab's settings is reached and hovered there, not the caption.
-        if displacement > 0 {
+        if (*p).opacity > 0 {
             let spot = CreateRectRgn(
                 (rect.right - controls_width).max(0),
                 0,
@@ -556,7 +668,7 @@ unsafe fn layout(p: *mut State) {
                 hwnd,
                 None,
                 rect.right - controls_width + padding + index as i32 * button_width,
-                displacement - height + padding,
+                shown - height + padding,
                 button_width,
                 button_height,
                 SWP_NOZORDER | SWP_NOACTIVATE,
@@ -568,7 +680,7 @@ unsafe fn layout(p: *mut State) {
         (*p).named = Some(zoomed);
         name_buttons(p, zoomed);
     }
-    let controls_visible = show && displacement > 0 && render(p);
+    let controls_visible = show && (*p).opacity > 0 && render(p);
     visible((*p).strip, controls_visible);
     // A withdrawn button is only painted. Taking its window off the input host
     // leaves nothing to click, focus or announce.
@@ -663,6 +775,44 @@ unsafe fn resize_hit(p: *mut State, l: LPARAM) -> Option<u32> {
             .then_some(HTRIGHT)
     })
 }
+/// Moves the owned popups by the step the owner is about to take. The system
+/// moves an owned window only after its owner has moved and the message has
+/// come back, so during a drag the caption trails the frame by a step; the
+/// move loop hands over the step first.
+unsafe fn follow_move(p: *mut State, l: LPARAM) {
+    let proposed = l.0 as *const RECT;
+    if proposed.is_null() {
+        return;
+    }
+    let mut rect = RECT::default();
+    if GetWindowRect((*p).owner, &mut rect).is_err() {
+        return;
+    }
+    let step = ((*proposed).left - rect.left, (*proposed).top - rect.top);
+    if step == (0, 0) {
+        return;
+    }
+    for window in [(*p).strip, (*p).edge] {
+        let mut placed = RECT::default();
+        if GetWindowRect(window, &mut placed).is_err() {
+            continue;
+        }
+        let _ = SetWindowPos(
+            window,
+            None,
+            placed.left + step.0,
+            placed.top + step.1,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+        );
+    }
+    // The owner lands where the popups already are: say so, and the position
+    // that follows neither moves them again nor rebuilds the input region.
+    (*p).geometry = (*p).geometry.map(|(left, top, width, clip, shown, dpi)| {
+        (left + step.0, top + step.1, width, clip, shown, dpi)
+    });
+}
 unsafe fn prepare_state_change(p: *mut State) {
     // Remove both owned popups before focus repaint and the system animation.
     (*p).changing_state = true;
@@ -683,6 +833,7 @@ unsafe fn prepare_state_change(p: *mut State) {
     zephium_engine::set_window_caption_offset((*p).owner.0 as isize, 0.0, false);
     stop_motion(p);
     let _ = KillTimer(Some((*p).strip), HIDE);
+    let _ = KillTimer(Some((*p).owner), STATE_SETTLED);
     announce(p, false, 0);
 }
 /// Tells the chrome that the caption starts to come out or to go away, so
@@ -725,10 +876,34 @@ fn animates() -> bool {
     };
     enabled.as_bool() && !super::menus::high_contrast()
 }
+/// Whether Windows animates minimize, maximize and restore. `animates` asks
+/// about a control's own fade, which is a separate setting and may stay on
+/// while the window jumps to its new state.
+fn animates_windows() -> bool {
+    let mut info = ANIMATIONINFO {
+        cbSize: std::mem::size_of::<ANIMATIONINFO>() as u32,
+        iMinAnimate: 1,
+    };
+    // SAFETY: fills the animation setting into a local of the size it names.
+    let _ = unsafe {
+        SystemParametersInfoW(
+            SPI_GETANIMATION,
+            info.cbSize,
+            Some((&mut info as *mut ANIMATIONINFO).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    info.iMinAnimate != 0 && !super::menus::high_contrast()
+}
 unsafe fn transition(p: *mut State, expanded: bool) {
     transition_in(p, expanded, animates());
 }
 unsafe fn transition_in(p: *mut State, expanded: bool, animate: bool) {
+    if !expanded && pinned(p) {
+        // The band houses the caption: the pointer leaving it, or the window,
+        // does not withdraw the window's own buttons.
+        return;
+    }
     let target = if expanded { 255 } else { 0 };
     if (*p).expanded == expanded {
         if !animate && (*p).opacity != target {
@@ -1427,6 +1602,19 @@ unsafe extern "system" fn owner_proc(
         layout(p);
         return LRESULT(0);
     }
+    if msg == WM_TIMER && w.0 == STATE_SETTLED {
+        // Windows animates minimize, maximize and restore over the next frames,
+        // so a message that returned is not the frame at its new size. A step
+        // that moved the owner again says the animation is still running.
+        let settled = (*p).geometry;
+        layout(p);
+        if settled == (*p).geometry {
+            let _ = KillTimer(Some(hwnd), STATE_SETTLED);
+            (*p).changing_state = false;
+            layout(p);
+        }
+        return LRESULT(0);
+    }
     if !(*p).suppressed
         && !(*p).changing_state
         && !(*p).sizing
@@ -1454,6 +1642,9 @@ unsafe extern "system" fn owner_proc(
         resume_motion(p);
         SetTimer(Some((*p).strip), HIDE, 450, None);
         layout(p);
+    }
+    if msg == WM_MOVING {
+        follow_move(p, l);
     }
     if msg == WM_NCHITTEST {
         if let Some(hit) = resize_hit(p, l) {
@@ -1483,10 +1674,15 @@ unsafe extern "system" fn owner_proc(
         (msg == WM_ACTIVATE && activation_restores_focus(w)).then(|| (*p).reactivation_focus);
     let result = DefSubclassProc(hwnd, msg, w, l);
     // Keep the owned caption hidden through all synchronous size/focus messages.
-    // WM_SIZE alone is too early: Windows may still be animating the owner.
+    // WM_SIZE alone is too early: Windows may still be animating the owner, and
+    // a caption shown now would stand where the frame has not arrived yet.
     if state_command {
-        (*p).changing_state = false;
-        layout(p);
+        let delay = if animates_windows() {
+            FADE_MS
+        } else {
+            FRAME_MS * 2
+        };
+        SetTimer(Some(hwnd), STATE_SETTLED, delay, None);
     }
     if matches!(
         msg,
@@ -1871,6 +2067,16 @@ mod focus_tests;
 mod tests {
     use super::*;
     #[test]
+    fn a_stationary_page_keeps_its_place_under_the_caption() {
+        assert_eq!(reveal_band(false, 0, 46), (0, 0));
+        assert_eq!(reveal_band(false, 1, 46), (0, 46));
+        assert_eq!(reveal_band(false, 128, 46), (0, 46));
+        assert_eq!(reveal_band(false, 255, 46), (0, 46));
+        assert_eq!(reveal_band(true, 0, 46), (0, 0));
+        assert_eq!(reveal_band(true, 128, 46), (23, 23));
+        assert_eq!(reveal_band(true, 255, 46), (46, 46));
+    }
+    #[test]
     fn failed_step_post_releases_queue_and_pacer_ownership() {
         let pacer = Pacer {
             running: Arc::new(AtomicBool::new(true)),
@@ -2118,6 +2324,7 @@ mod tests {
     #[test]
     fn the_caption_is_suppressed_until_every_holder_lets_go() {
         let (content, window) = (Suppression::Content as u8, Suppression::Window as u8);
+        let frame = Suppression::Frame as u8;
         assert_eq!(apply_suppression(0, content, true), (content, false));
         assert_eq!(
             apply_suppression(content, window, true),
@@ -2131,6 +2338,14 @@ mod tests {
         assert_eq!(apply_suppression(window, window, false), (0, true));
         assert_eq!(apply_suppression(0, window, false), (0, false));
         assert_eq!(apply_suppression(content, content, true), (content, false));
+        // The frame's band holds the caption down on its own, and one other
+        // holder letting go does not lift it.
+        assert_eq!(apply_suppression(0, frame, true), (frame, false));
+        assert_eq!(apply_suppression(frame, frame, false), (0, true));
+        assert_eq!(
+            apply_suppression(content | frame, frame, false),
+            (content, false)
+        );
     }
     #[test]
     fn a_held_reveal_waits_for_the_pointer_to_leave_the_drag_rectangle() {

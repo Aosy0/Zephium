@@ -28,9 +28,13 @@ export class TabSelection {
     this.value = rangeSelection(this.value, id, active, order);
   }
 
-  reconcile(scope: string, ids: readonly string[]) {
+  bind(scope: string) {
     if (scope !== this.#scope) this.clear();
     this.#scope = scope;
+  }
+
+  reconcile(scope: string, ids: readonly string[]) {
+    this.bind(scope);
     this.value = pruneSelection(this.value, new SvelteSet(ids));
   }
 }

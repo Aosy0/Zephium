@@ -43,6 +43,11 @@ impl Default for Metrics {
 pub const MIN_SIDEBAR_WIDTH: f64 = 56.0;
 pub const MAX_SIDEBAR_WIDTH: f64 = 460.0;
 
+/// The band the frame draws for an address field placed above the page, tall
+/// enough for the field and for the caption the window keeps in its right end.
+/// It is reserved in Metrics.caption so native chrome and page content agree.
+pub const ADDRESS_BAR_HEIGHT: f64 = 38.0;
+
 pub fn clamp_sidebar_width(width: f64) -> f64 {
     if !width.is_finite() {
         return MIN_SIDEBAR_WIDTH;

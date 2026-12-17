@@ -302,6 +302,8 @@ pub(super) fn filter_windows_context_menu(
     permit: &EventPermit,
     navigation: &crate::navigation_epoch::NavigationEpochTracker,
     presented: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    sink: &super::permits::Sink,
+    source: ItemId,
     controller: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller,
     args:&webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2ContextMenuRequestedEventArgs,
 ) -> bool {
@@ -344,9 +346,124 @@ pub(super) fn filter_windows_context_menu(
             return false;
         }
     }
-    navigation.matches_activity(activity)
-        && windows_context_foreground(permit, presented, controller)
+    let admitted = navigation.matches_activity(activity)
+        && windows_context_foreground(permit, presented, controller);
+    if admitted {
+        add_windows_search_menu(permit, sink, source, controller, args);
+    }
+    admitted
 }
+
+/// Adds the selection action after the runtime's own items, so the allowlist
+/// above never has to know this command. The click only asks the shell for a
+/// normal tab; it does not navigate this page or synthesize a popup.
+#[cfg(target_os = "windows")]
+fn add_windows_search_menu(
+    permit: &EventPermit,
+    sink: &super::permits::Sink,
+    source: ItemId,
+    controller: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller,
+    args: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2ContextMenuRequestedEventArgs,
+) -> bool {
+    use windows::core::{Interface, HSTRING};
+    use windows::Win32::System::Com::IStream;
+    let Some(url) = selected_text_url(args) else {
+        return false;
+    };
+    let Ok(core) = (unsafe { controller.CoreWebView2() }) else {
+        return false;
+    };
+    let Ok(core) = core.cast::<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_2>()
+    else {
+        return false;
+    };
+    let Ok(environment) = (unsafe { core.Environment() }) else {
+        return false;
+    };
+    let Ok(environment) = environment
+        .cast::<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment9>(
+    ) else {
+        return false;
+    };
+    let label = HSTRING::from("Googleで検索");
+    let Ok(item) = (unsafe {
+        environment.CreateContextMenuItem(
+            &label,
+            None::<&IStream>,
+            webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
+        )
+    }) else {
+        return false;
+    };
+    let view = permit.clone();
+    let sink = sink.clone();
+    let handler =
+        webview2_com::CustomItemSelectedEventHandler::create(Box::new(move |_item, _| {
+            emit_search_request(&view, &sink, source, url.clone());
+            Ok(())
+        }));
+    let mut token = 0i64;
+    if unsafe { item.add_CustomItemSelected(&handler, &mut token) }.is_err() {
+        return false;
+    }
+    let Ok(items) = (unsafe { args.MenuItems() }) else {
+        return false;
+    };
+    let mut count = 0;
+    if unsafe { items.Count(&mut count) }.is_err() {
+        return false;
+    }
+    unsafe { items.InsertValueAtIndex(count, &item) }.is_ok()
+}
+
+/// A menu click is an item event: the ingress admits it only against the
+/// view token still bound to this tab. Emitting it globally would be dropped
+/// before the shell ever saw the request.
+#[cfg(any(target_os = "windows", test))]
+fn emit_search_request(
+    permit: &EventPermit,
+    sink: &super::permits::Sink,
+    source: ItemId,
+    url: String,
+) {
+    permit.emit(sink, EngineEvent::NewWindowRequested { id: source, url });
+}
+
+#[cfg(target_os = "windows")]
+fn selected_text_url(
+    args: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2ContextMenuRequestedEventArgs,
+) -> Option<String> {
+    use windows::core::PWSTR;
+    use windows::Win32::System::Com::CoTaskMemFree;
+    let target = unsafe { args.ContextMenuTarget() }.ok()?;
+    let mut selection = PWSTR::null();
+    if unsafe { target.SelectionText(&mut selection) }.is_err() {
+        return None;
+    }
+    let text = if selection.is_null() {
+        None
+    } else {
+        (0..=4096)
+            .find(|offset| unsafe { *selection.0.add(*offset) } == 0)
+            .and_then(|len| {
+                String::from_utf16(unsafe { std::slice::from_raw_parts(selection.0, len) }).ok()
+            })
+    };
+    unsafe { CoTaskMemFree(Some(selection.0.cast())) };
+    search_menu_url(text.as_deref()?)
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn search_menu_url(selection: &str) -> Option<String> {
+    let query = selection.trim();
+    if query.is_empty() {
+        return None;
+    }
+    zephium_core::search::SearchEngine::Google
+        .search(query)
+        .map(|url| url.to_string())
+}
+
 #[cfg(any(target_os = "windows", test))]
 pub(super) fn windows_menu_item_allowed(name: &str) -> bool {
     matches!(
@@ -405,5 +522,43 @@ mod tests {
         ] {
             assert!(!windows_menu_item_allowed(name));
         }
+    }
+
+    #[test]
+    fn search_click_keeps_the_view_token_so_the_host_admits_it() {
+        use std::sync::atomic::AtomicBool;
+        use std::sync::{Arc, Mutex};
+        let token = Arc::new(AtomicBool::new(true));
+        let permit = EventPermit::bound(&token);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let record = seen.clone();
+        let sink = super::super::permits::Sink::new(Arc::new(move |ingress| {
+            record.lock().unwrap().push(ingress);
+        }));
+        emit_search_request(
+            &permit,
+            &sink,
+            ItemId::generate(),
+            "https://www.google.com/search?q=rust".to_owned(),
+        );
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert!(matches!(
+            seen[0].event,
+            EngineEvent::NewWindowRequested { .. }
+        ));
+        assert!(seen[0]
+            .item_token
+            .as_ref()
+            .is_some_and(|seen| Arc::ptr_eq(seen, &token)));
+    }
+
+    #[test]
+    fn selected_text_opens_a_google_search_and_blank_text_does_not() {
+        assert_eq!(
+            search_menu_url("  rust language  ").as_deref(),
+            Some("https://www.google.com/search?q=rust+language")
+        );
+        assert_eq!(search_menu_url("   "), None);
     }
 }

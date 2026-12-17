@@ -22,10 +22,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
-          COMMITS: ${{ github.event.pull_request.commits }}
           BODY: ${{ github.event.pull_request.body }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          LINES: '.[] | .sha[0:7] as $s | .commit.message | split("\n")[] | "\($s): \(.)"'
+          GRAPHQL_QUERY: |
+            query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
+              repository(owner: $owner, name: $name) {
+                pullRequest(number: $number) {
+                  commits(first: 100, after: $endCursor) {
+                    nodes { commit { oid message } }
+                    pageInfo { endCursor hasNextPage }
+                  }
+                }
+              }
+            }
+          COMMIT_LINES_JQ: |
+            (.data.repository.pullRequest.commits.nodes // error("Pull request commits were unavailable"))[]
+            | .commit as $commit
+            | $commit.message
+            | split("\n")[]
+            | "\($commit.oid[0:7]): \(.)"
         run: |
           set -euo pipefail
           tools='claude|anthropic|openai|codex|chatgpt|gpt-[0-9]|github copilot|copilot|cursor|gemini|devin|aider|windsurf'
@@ -33,14 +48,13 @@ jobs:
           # about AI features in a description does not trip it.
           line="[[:space:]]*(co-authored-by:.*(${tools})|generated (with|by) \\[?(${tools})|🤖)"
 
-          # The commits endpoint returns at most 250 commits.
-          if (( COMMITS > 250 )); then
-            echo "::error title=AI attribution::${COMMITS} commits is more than the check can read."
-            exit 1
-          fi
-
           # A failed API call fails the job instead of passing as clean.
-          messages="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR}/commits" --jq "${LINES}")"
+          messages="$(gh api graphql --paginate \
+            -F owner="${GITHUB_REPOSITORY%%/*}" \
+            -F name="${GITHUB_REPOSITORY#*/}" \
+            -F number="${PR}" \
+            -f query="${GRAPHQL_QUERY}" \
+            --jq "${COMMIT_LINES_JQ}")"
 
           hits="$(grep -iE "^[0-9a-f]{7}: ${line}" <<< "${messages}")" || [[ $? -eq 1 ]]
           desc="$(grep -im1 -E "^${line}" <<< "${BODY}")" || [[ $? -eq 1 ]]

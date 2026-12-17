@@ -16,10 +16,10 @@ use super::{ExtensionBrowserSurfaceGeneration, ExtensionRuntimeInstance};
 /// One snapshot carries at most one action per installed extension.
 pub const MAX_EXTENSION_INSTALLS_PER_PROFILE: usize = 64;
 /// Each running extension on Windows keeps a hidden WebView2 page of its own.
-pub const WINDOWS_RUNNING_EXTENSIONS: usize = 8;
+pub const WINDOWS_RUNNING_EXTENSIONS: usize = 64;
 /// Stable settlement reason used to retry Windows admission after a slot opens.
 pub const WINDOWS_EXTENSION_CAPACITY_MESSAGE: &str =
-    "This Windows build supports eight running extensions.";
+    "This Windows build is already running the maximum number of extensions it supports.";
 
 /// Toolbar icons are rasterized once at the exact size consumed by privileged
 /// chrome. Fixed-size RGBA avoids retaining native image graphs or accepting

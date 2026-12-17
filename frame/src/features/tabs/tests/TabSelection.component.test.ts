@@ -111,9 +111,11 @@ async function list(
     flushSync();
   };
   const selected = () =>
-    [...screen.container.querySelectorAll<HTMLElement>('[data-multi-selected="true"]')].map(
-      (element) => element.dataset.zephiumTabId,
-    );
+    [
+      ...screen.container.querySelectorAll<HTMLElement>(
+        '[data-multi-selected="true"]:not([aria-hidden="true"])',
+      ),
+    ].map((element) => element.dataset.zephiumTabId);
   const publish = (overrides: Partial<ItemsState>) => {
     const changed = overrides.tabs?.map((tab) => ({
       ...tab,

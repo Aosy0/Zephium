@@ -18,9 +18,10 @@ struct Witness {
 }
 
 /// Installed before the first content load. The owner additionally requires
-/// engine-initiated GET provenance, fresh activity checks, zero scroll and no
-/// meaningful back/forward history. Native history guards remain separate; an unobserved POST never grants
-/// URL replay provenance.
+/// engine-initiated GET provenance and fresh activity checks; the discard
+/// probe carries the scroll offset and the browser history window into the
+/// recreated view, so Back/Forward replay goes through the host. An
+/// unobserved POST never grants URL replay provenance.
 pub(crate) struct RequestWitness {
     core: ICoreWebView2,
     resource_token: i64,
@@ -139,13 +140,6 @@ impl RequestWitness {
                 .navigation
                 .lock()
                 .is_ok_and(|navigation| navigation.allows(current_url))
-    }
-
-    pub(crate) fn has_owned_blank_bootstrap(&self) -> bool {
-        self.state
-            .navigation
-            .lock()
-            .is_ok_and(|navigation| navigation.bootstrap.is_some())
     }
 
     pub(crate) fn taint(&self) {

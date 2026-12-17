@@ -51,13 +51,25 @@ test("the field becomes the search and keeps the page's address underneath", asy
   await expect.element(search).toHaveFocus();
   await userEvent.type(search, "premium");
   await vi.waitFor(() => expect(native.find).toHaveBeenLastCalledWith("premium", true));
-  // Native still reads the authoritative host through the address input.
-  expect(address.value).toBe("www.wikipedia.org");
+  // Native still reads the authoritative address through the address input.
+  expect(address.value).toBe("https://www.wikipedia.org/wiki/Premium");
 
   emitNativeEvent("find", { query: "premium", matches: 4, active: 1 });
   await expect.element(screen.getByText("1 of 4")).toBeVisible();
   emitNativeEvent("find", { query: "prem", matches: 9, active: 2 });
   await expect.element(screen.getByText("1 of 4")).toBeVisible();
+
+  native.find.mockClear();
+  for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {
+    const enter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+      ...composition,
+    });
+    expect(search.element().dispatchEvent(enter)).toBe(true);
+  }
+  expect(native.find).not.toHaveBeenCalled();
 
   await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
   expect(native.find).toHaveBeenLastCalledWith("premium", false);

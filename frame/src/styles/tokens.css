@@ -98,6 +98,18 @@
   --color-muted: rgb(244 244 246 / 0.68);
   --color-faint: rgb(244 244 246 / 0.44);
 
+  /* The window's caption buttons, drawn in the top band while it is on
+     screen. They follow the native caption rather than the interface chrome:
+     white ink on dark and 24 on light, dimmed while the window is inactive,
+     and the system's opaque red under the close button alone. */
+  --color-caption-ink: rgb(255 255 255 / 0.9);
+  --color-caption-ink-inactive: rgb(255 255 255 / 0.65);
+  --color-caption-ink-close: rgb(255 255 255 / 0.9);
+  --color-caption-close: rgb(196 43 28);
+  --color-caption-close-pressed: rgb(196 43 28 / 0.85);
+  --color-caption-fill: rgb(255 255 255 / 0.1);
+  --color-caption-fill-pressed: rgb(255 255 255 / 0.18);
+
   /* Controls are fill and nothing else, on the same ladder as a field, so a
      button, a chip, a checkbox and an input in one row are the same material
      at the same weight. The old recipe put a hairline ring and a top-edge
@@ -692,6 +704,14 @@
   --color-label-secondary: #55555c;
   --color-muted: rgb(28 28 31 / 0.62);
   --color-faint: rgb(28 28 31 / 0.42);
+
+  --color-caption-ink: rgb(24 24 24 / 0.9);
+  --color-caption-ink-inactive: rgb(24 24 24 / 0.65);
+  --color-caption-ink-close: rgb(255 255 255 / 0.9);
+  --color-caption-close: rgb(196 43 28);
+  --color-caption-close-pressed: rgb(196 43 28 / 0.85);
+  --color-caption-fill: rgb(0 0 0 / 0.1);
+  --color-caption-fill-pressed: rgb(0 0 0 / 0.18);
 
   --color-control: #ffffff;
   --color-control-hover: #f9f9f9;

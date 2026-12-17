@@ -65,15 +65,74 @@ impl Shell {
         // `commit` and remain draggable through path-based recomputation.
         self.capture_departed_tab_preview();
         self.drop_divider();
+        // Publish the post-mutation logical graph before any Create/Close
+        // effect reaches the native FIFO. This lets WebKit resolve a content
+        // script's tab without making discarded-tab enumeration create views,
+        // and lets the chrome render a switched/incoming page without waiting
+        // for WebView2 construction on the same main thread.
+        self.project_items();
         let mut native = self.apply(effects);
         self.schedule_persist();
+        // The apply pass can still reject effects (quarantine, blocker, stale
+        // navigation); mirror that final state if it changed anything.
+        self.project_items();
         // Visibility has to land before dormancy. WebView2 only accepts a
         // suspend request for an already-hidden controller; recording the
         // request first would permanently lose the transition.
         native.record(self.relayout());
         self.maintain_views();
         self.reconcile_recent_tabs();
-        self.project_items();
+        self.project_private_if_changed();
+        self.project_recently_closed_if_changed();
+        self.project_browser_page_if_changed();
+        native
+    }
+
+    /// Activation whose only native work is creating the selected tab's own
+    /// view. The sidebar graph is already offered, so publish the active
+    /// identity and this tab's delta instead of rebuilding every TabView.
+    pub(super) fn commit_activated_tab(&mut self, id: ItemId, effects: Vec<Effect>) -> NativeWork {
+        self.capture_departed_tab_preview();
+        self.drop_divider();
+        if self.project_active_tab() {
+            self.project_tab(id);
+        } else {
+            self.project_items();
+        }
+        let mut native = self.apply(effects);
+        self.schedule_persist();
+        if native.rejected {
+            self.project_tab(id);
+        }
+        // Visibility has to land before dormancy, exactly as in `commit`.
+        native.record(self.relayout());
+        self.maintain_views();
+        self.reconcile_recent_tabs();
+        self.project_private_if_changed();
+        self.project_recently_closed_if_changed();
+        self.project_browser_page_if_changed();
+        native
+    }
+
+    /// Focus moving between already-projected tabs changes no sidebar graph.
+    /// Publish only the active tab instead of rebuilding every TabView.
+    pub(super) fn commit_active_tab(&mut self) -> NativeWork {
+        self.capture_departed_tab_preview();
+        self.drop_divider();
+        if !self.project_active_tab() {
+            self.project_items();
+        } else {
+            // The active tab decides which page owns the toolbar state and
+            // whether a playing page is shown behind another tab.
+            self.project_blocker_status();
+            self.project_media_player();
+        }
+        let mut native = NativeWork::default();
+        self.schedule_persist();
+        // Visibility has to land before dormancy, exactly as in `commit`.
+        native.record(self.relayout());
+        self.maintain_views();
+        self.reconcile_recent_tabs();
         self.project_private_if_changed();
         self.project_recently_closed_if_changed();
         self.project_browser_page_if_changed();
@@ -84,7 +143,18 @@ impl Shell {
         // Publish the post-mutation logical graph before any Create/Close
         // effect reaches the native FIFO. This lets WebKit resolve a content
         // script's tab without making discarded-tab enumeration create views.
-        let extension_surfaces = self.sync_extension_browser_surfaces();
+        // Toolbar actions are read only after the Create effects are queued.
+        let extension_surfaces = self.publish_extension_browser_surfaces();
+        let native = self.apply_effects(effects, &extension_surfaces);
+        self.refresh_published_extension_actions(&extension_surfaces);
+        native
+    }
+
+    fn apply_effects(
+        &mut self,
+        effects: Vec<Effect>,
+        extension_surfaces: &extension_browser_surface::ExtensionBrowserSurfaceSync,
+    ) -> NativeWork {
         // Deletion quarantine dominates every other profile policy. Filter
         // before the blocker gate so an effect can never be retained there
         // and replayed after the extension worker has installed its monotonic

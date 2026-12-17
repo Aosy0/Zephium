@@ -1,4 +1,4 @@
-//! Updates from GitHub Releases, signed with Zephium's updater key.
+//! Updates from release manifests, signed with the build's updater key.
 //!
 //! A check downloads a newer release in the background and parks it on disk.
 //! It installs when the person relaunches, or on macOS when they quit, always
@@ -64,13 +64,31 @@ static INSTALL_AFTER_EXIT: Mutex<Option<(Parked, std::path::PathBuf)>> = Mutex::
 
 const SUPPORTED: bool = !cfg!(debug_assertions) && cfg!(any(target_os = "macos", windows));
 
+/// Identities whose release builds ship with an updater feed and signing key.
+///
+/// Development, QA, and unknown builds must never update themselves.
 fn supported_identity(native_release: bool, identifier: &str) -> bool {
-    native_release && identifier == "app.zephium"
+    native_release && matches!(identifier, "app.zephium" | "app.zephium.unbound")
 }
 
 fn supported(app: &tauri::AppHandle) -> bool {
     supported_identity(SUPPORTED, &app.config().identifier)
+        && has_update_key(
+            app.config()
+                .plugins
+                .0
+                .get("updater")
+                .and_then(|config| config.get("pubkey"))
+                .and_then(serde_json::Value::as_str),
+        )
 }
+
+/// A build without a verification key must stay off: it cannot authenticate
+/// any artifact it would download.
+fn has_update_key(pubkey: Option<&str>) -> bool {
+    pubkey.is_some_and(|key| !key.is_empty())
+}
+
 /// The release's highlights, kept from its download for the first launch of it.
 const HIGHLIGHTS: &str = "updates.highlights";
 const MAX_HIGHLIGHTS: usize = 5;
@@ -684,8 +702,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_release_production_identity_can_use_the_production_updater() {
-        assert!(supported_identity(true, "app.zephium"));
+    fn only_release_identities_with_an_updater_feed_can_update() {
+        for identifier in ["app.zephium", "app.zephium.unbound"] {
+            assert!(supported_identity(true, identifier), "{identifier}");
+        }
         for identifier in [
             "app.zephium.dev",
             "app.zephium.protection-qa",
@@ -693,10 +713,20 @@ mod tests {
             "app.zephium.webext-qa",
             "",
             "app.zephium.evil",
+            "app.zephium.unbound.evil",
         ] {
             assert!(!supported_identity(true, identifier), "{identifier}");
         }
-        assert!(!supported_identity(false, "app.zephium"));
+        for identifier in ["app.zephium", "app.zephium.unbound"] {
+            assert!(!supported_identity(false, identifier), "{identifier}");
+        }
+    }
+
+    #[test]
+    fn an_empty_update_key_keeps_the_updater_off() {
+        assert!(!has_update_key(None));
+        assert!(!has_update_key(Some("")));
+        assert!(has_update_key(Some("key")));
     }
 
     #[test]

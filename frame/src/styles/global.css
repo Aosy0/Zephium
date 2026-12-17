@@ -153,6 +153,15 @@ textarea:focus-visible {
  * bolted to the edge. It is invisible until the pointer is in the region,
  * which is what the platform's own overlay bars do — and unlike them it
  * cannot land on top of the content, because the gutter was always there.
+ *
+ * Under the pointer the capsule thickens to 8px and brightens, so the bar
+ * answers the hand before the press: the 4px sliver still looks like a hint,
+ * but the grab target is a bar you can see and aim at.
+ *
+ * The tab strips' bar is drawn by TabScrollbar instead, so its length can keep
+ * a floor however long the list grows. It is the only bar the strips have:
+ * Chromium's is hidden, so the capsule that is painted is the capsule that
+ * takes the press. Its 12px gutter moves onto the scroller as padding.
  */
 *::-webkit-scrollbar {
   width: 0;
@@ -182,7 +191,19 @@ textarea:focus-visible {
   background-color: var(--scroll-thumb);
 }
 
+/* The tab strips hide Chromium's bar: it would still hit-test over the drawn
+   one and take the press before the capsule saw it. The gutter it used to
+   occupy stays on the scroller as padding. */
+.scrolls-mark::-webkit-scrollbar {
+  display: none;
+}
+
+.scroll-gutter {
+  padding-inline-end: 12px;
+}
+
 .scrolls::-webkit-scrollbar-thumb:hover {
+  border-width: 2px;
   background-color: var(--scroll-thumb-hover);
 }
 

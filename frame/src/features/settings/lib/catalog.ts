@@ -68,6 +68,23 @@ export const fields = {
     description: m.settings_sidebar_desc,
     initial: "default",
   },
+  "appearance.address": {
+    section: "appearance",
+    label: m.pref_appearance_address,
+    description: m.pref_appearance_address_help,
+    initial: "sidebar",
+    options: [
+      { value: "sidebar", label: m.pref_appearance_address_option_0 },
+      { value: "top", label: m.pref_appearance_address_option_1 },
+    ],
+  },
+  "appearance.caption": {
+    section: "appearance",
+    windowsOnly: true,
+    label: m.pref_appearance_caption,
+    description: m.pref_appearance_caption_help,
+    initial: false,
+  },
   "appearance.material": {
     section: "appearance",
     label: m.settings_material,
@@ -348,6 +365,18 @@ export const fields = {
       { value: "1d", label: m.pref_tabs_archive_option_2 },
       { value: "7d", label: m.pref_tabs_archive_option_3 },
     ],
+  },
+  "tabs.scrollbar": {
+    section: "tabs",
+    label: m.pref_tabs_scrollbar,
+    description: m.pref_tabs_scrollbar_help,
+    initial: true,
+  },
+  "tabs.auto-scroll": {
+    section: "tabs",
+    label: m.pref_tabs_auto_scroll,
+    description: m.pref_tabs_auto_scroll_help,
+    initial: true,
   },
   "search.provider": {
     section: "search",

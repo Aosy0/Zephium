@@ -276,6 +276,10 @@ impl EngineHost {
             self.suspend_retries.remove(&id);
             self.suspend_uncertain.remove(&id);
             self.styles_missed.remove(&id);
+            self.windows_discard_candidates.remove(&id);
+            self.windows_prepared_states.remove(&id);
+            self.windows_discarded_states.remove(&id);
+            self.windows_restored.remove(&id);
         }
         #[cfg(target_os = "macos")]
         {

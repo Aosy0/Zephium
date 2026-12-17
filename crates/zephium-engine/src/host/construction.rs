@@ -329,6 +329,8 @@ impl EngineHost {
             }
             self.partitions.insert(id, partition);
             self.views.insert(id, spare.view);
+            #[cfg(target_os = "windows")]
+            self.attach_windows_restore(id, partition, url);
             self.finish_new_view_insertion(id, &event_token);
             return;
         }
@@ -350,6 +352,8 @@ impl EngineHost {
             }
             self.partitions.insert(id, partition);
             self.views.insert(id, view);
+            #[cfg(target_os = "windows")]
+            self.attach_windows_restore(id, partition, url);
             self.finish_new_view_insertion(id, &event_token);
         } else {
             eprintln!("view-create: native build returned no view");
@@ -1480,7 +1484,14 @@ impl EngineHost {
             let popup_app_link = app_link.clone();
             let popup_policy = popup_policy.clone();
             builder = builder.with_new_window_req_handler(move |url, mut features| {
+                let url = super::popup_sites::new_window_target(url);
                 let clicked = popup_policy.clicked(features.user_initiated);
+                #[cfg(target_os = "windows")]
+                if permit.active_token().is_some() {
+                    // Settle the hint even if admission or a reentrant host
+                    // borrow later refuses the request.
+                    popup_policy.apply_click_disposition(clicked, &mut features);
+                }
                 features.user_initiated = popup_policy.admits(
                     features.user_initiated,
                     tracker
@@ -1624,11 +1635,15 @@ impl EngineHost {
                 let menu_navigation = navigation.clone();
                 let menu_presentation = presentation_permit.clone();
                 let menu_save = resource_save.clone();
+                let menu_sink = self.sink.clone();
+                let menu_source = id.clone();
                 builder = builder.with_native_context_menu_handler(move |controller, args| {
                     let admitted = super::page_open::filter_windows_context_menu(
                         &menu_permit,
                         &menu_navigation,
                         &menu_presentation,
+                        &menu_sink,
+                        menu_source.get(),
                         controller,
                         args,
                     );
@@ -2217,7 +2232,7 @@ impl EngineHost {
                 return None;
             }
         };
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         popup_policy.bind(&view);
         // Lets Safari's Web Inspector reach tab pages and the content scripts
         // running in them while diagnosing extensions.

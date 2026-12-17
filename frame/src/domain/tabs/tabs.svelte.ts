@@ -9,17 +9,22 @@ import { TabProjectionModel } from "./tabs-model";
 
 const model = new TabProjectionModel();
 let state = $state.raw<ItemsState>(model.value);
+// Active tab is its own signal: switching tabs must not invalidate every
+// consumer of the sidebar snapshot.
+let active = $state.raw<string | null>(model.value.active);
 
 export const tabs = () => state.tabs;
-export const activeId = () => state.active;
+export const activeId = () => active;
 export const splitGroup = () => state.split_group;
 export const profile = () => state.profile;
 export const spaces = () => state.spaces;
 export const activeSpaceId = () => state.active_space_id;
 export const activeSpace = () => state.spaces.find((space) => space.id === state.active_space_id);
 export const sidebarNodes = () => state.nodes;
-export const activeTab = (): TabView | undefined =>
-  state.tabs.find((tab) => tab.id === state.active);
+export const activeTab = (): TabView | undefined => {
+  const id = active;
+  return state.tabs.find((tab) => tab.id === id);
+};
 
 type Unlisten = () => void;
 
@@ -29,7 +34,14 @@ let initializing: Promise<void> | null = null;
 let unlisten: Unlisten | null = null;
 
 function publishModelState() {
-  state = model.value;
+  const next = model.value;
+  if (state.profile?.id !== next.profile?.id) menuTarget = null;
+  if (next.tabs !== state.tabs) state = next;
+  if (next.active !== active) active = next.active;
+}
+
+function publishActive() {
+  if (model.value.active !== active) active = model.value.active;
 }
 
 async function initialize(generation: number) {
@@ -40,6 +52,10 @@ async function initialize(generation: number) {
     events.itemsChanged.listen((event) => {
       if (generation !== lifecycle) return;
       if (model.applySnapshot(event.payload)) publishModelState();
+    }),
+    events.activeTabChanged.listen((event) => {
+      if (generation !== lifecycle) return;
+      if (model.applyActive(event.payload)) publishActive();
     }),
     events.tabChanged.listen((event) => {
       if (generation !== lifecycle) return;
@@ -103,6 +119,7 @@ export function init(): Promise<void> {
 }
 
 export function dispose() {
+  menuTarget = null;
   if (!initialized && initializing === null && unlisten === null) return;
 
   lifecycle += 1;
@@ -125,7 +142,7 @@ export const loneNewTab = (id: string) => {
 export const navigate = (id: string, input: string) => void commands.tabsNavigate(id, input);
 
 const onActive = (fn: (id: string) => void) => () => {
-  const id = state.active;
+  const id = active;
   if (id !== null) fn(id);
 };
 
@@ -147,12 +164,29 @@ export const releaseSite = (site: string) => settle(commands.essentialsRelease(s
 /** Names the focused profile, which is who the browser greets. */
 export const renameProfile = (name: string) => settle(commands.profileRename(name));
 
-/** A tab pairs with the active one, so it must exist and not already be it. */
-export const canSplitWith = (id: string) =>
-  state.tabs.length > 1 && state.active !== null && state.active !== id;
+/** Native `MAX_VISIBLE_PANES`: the most panes one split can hold. */
+const MAX_VISIBLE_PANES = 8;
+
+/** A browser-owned page (Settings, Extensions, page source) is no split pane. */
+const browserOwned = (tab: TabView | undefined) =>
+  tab?.content === "settings" || tab?.content === "extensions" || tab?.content === "source";
+
+/** A tab pairs with the active one only where native admits the split: both
+ *  are ordinary pages, the tab is not already a pane, and the split has room
+ *  for it. Native checks each action again. */
+export const canSplitWith = (id: string) => {
+  const currentId = active;
+  if (currentId === null || currentId === id) return false;
+  const current = state.tabs.find((tab) => tab.id === currentId);
+  const target = state.tabs.find((tab) => tab.id === id);
+  if (current === undefined || target === undefined) return false;
+  if (browserOwned(current) || browserOwned(target)) return false;
+  const panes = state.split_group?.members ?? [];
+  return !panes.includes(id) && panes.length < MAX_VISIBLE_PANES;
+};
 
 /** A new tab has nothing to pair, so split stays unavailable until it loads. */
-export const canSplitActive = () => state.tabs.length > 1 && (activeTab()?.url ?? null) !== null;
+export const canSplitActive = () => state.tabs.some((tab) => canSplitWith(tab.id));
 
 // Native holds the authoritative menu target; this mirror exists only so the
 // clipboard action can resolve a URL privileged chrome already projects.
@@ -171,6 +205,15 @@ function tabMenuContext(id: string, mediaOnly = false): TabMenuContext {
   return {
     page: (tab?.content ?? "web") === "web" && (tab?.url ?? null) !== null,
     can_split: canSplitWith(id),
+    can_discard: state.tabs.some(
+      (candidate) =>
+        candidate.content === "web" &&
+        candidate.url !== null &&
+        !candidate.loading &&
+        candidate.availability == null &&
+        candidate.id !== active &&
+        !inSplit(candidate.id),
+    ),
     essential: state.nodes.some((node) => tabOf(node) === id && node.section === "favorites"),
     others: open.some((candidate) => candidate !== id),
     below: at >= 0 && at < open.length - 1,

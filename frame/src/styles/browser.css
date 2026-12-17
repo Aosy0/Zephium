@@ -705,8 +705,8 @@
 }
 
 /* The current tab's plate in flight between two rows (selection-glide.ts).
-   It sits under everything the rows draw; the rows it leaves and reaches
-   stop painting their own plate while it travels. */
+   It sits under everything the rows draw; the row it leaves stops painting
+   its own plate, while the row it reaches is lit before it arrives. */
 .selection-glide {
   position: absolute;
   z-index: 0;
@@ -717,6 +717,8 @@
   position: absolute;
   inset: 0;
 }
+/* A plate inside a column that is being released as a ghost (shape-morph.ts)
+   must not travel with it. */
 [data-plate][data-gliding] {
   background-color: transparent !important;
   box-shadow: none !important;

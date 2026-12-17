@@ -8,9 +8,9 @@ const ENTRY_BYTES: usize = 80 * 1024;
 const FRESH: Duration = Duration::from_secs(30);
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_NATIVE_CAPTURES: usize = ENTRIES;
-/// WebView2 captures only a view on screen, and a switch hides the tab it
-/// leaves before its capture runs. There a tab is captured in front: when it
-/// finishes loading, once it is switched to, and when the switcher opens.
+/// WebView2 captures only a view on screen: a tab behind the one in front
+/// cannot be taken. There the tab in front is captured when it finishes
+/// loading and when the switcher opens.
 pub(super) const CAPTURES_ONLY_ON_SCREEN: bool = cfg!(target_os = "windows");
 
 struct Preview {

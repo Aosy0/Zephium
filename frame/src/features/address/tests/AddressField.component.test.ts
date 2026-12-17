@@ -1,17 +1,20 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
+import { tick } from "svelte";
 import { emitNativeEvent } from "$shared/testing/native-events";
 import { revision, tabFixture } from "$shared/testing/fixtures";
 import { tabs } from "$domain/tabs";
 import { preferences } from "$domain/preferences";
 import { uiCommands } from "$domain/ui-commands";
+import * as attention from "$session/attention.svelte";
 import AddressFieldHost from "./AddressFieldHost.svelte";
 
 const native = vi.hoisted(() => ({
   defaultZoom: "100",
   page: null as string | null,
   edit: vi.fn(async () => true),
+  run: vi.fn(async (_id: string) => ({ accepted: true, operation_id: null })),
   answer: vi.fn(async () => ({ accepted: true, operation_id: null })),
 }));
 
@@ -43,7 +46,7 @@ vi.mock("$shared/ipc/bindings", async () => {
       },
     ],
     tabsBootstrap: async () => {},
-    runCommand: async () => ({ accepted: true, operation_id: null }),
+    runCommand: native.run,
     launcherEdit: native.edit,
     tabsAnswerPageRequest: native.answer as never,
     settingGet: async (key: string) => (key === "zoom.default" ? native.defaultZoom : null),
@@ -58,13 +61,16 @@ const stamp = () => revision((clock += 1));
 afterEach(() => {
   tabs.dispose();
   preferences.dispose();
+  emitNativeEvent("uiCommand", "");
+  uiCommands.dispose();
   native.defaultZoom = "100";
   native.page = null;
   native.edit.mockClear();
+  native.run.mockClear();
 });
 
 async function field(
-  props: { compact?: boolean } = {},
+  props: { compact?: boolean; sidebarVisible?: boolean; requestInSidebar?: boolean } = {},
   overrides: Partial<Parameters<typeof tabFixture>[0]> = {},
 ) {
   await tabs.init();
@@ -110,7 +116,7 @@ test("a refused page over the last one shows its own address, without the last p
       },
     },
   );
-  expect(input.value).toBe("blocked-badware.test");
+  expect(input.value).toBe("https://blocked-badware.test/win");
   // No site to describe: the lock and site details belong to a loaded page.
   expect(screen.container.querySelector("[data-trailing]")?.textContent).toBe("null");
   input.focus();
@@ -122,7 +128,7 @@ test("a first page that could not open keeps its address in the field", async ()
     {},
     { url: null, failure: { url: "http://localtest.me/", reason: "unreachable" } },
   );
-  expect(input.value).toBe("localtest.me");
+  expect(input.value).toBe("http://localtest.me/");
   input.focus();
   await expect.poll(() => input.value).toBe("http://localtest.me/");
 });
@@ -145,16 +151,40 @@ test("the location shortcut on a refused page edits the refused address", async 
   emitNativeEvent("uiCommand", "url.focus");
   await expect.poll(() => native.edit.mock.calls.length).toBe(1);
   expect(native.edit).toHaveBeenCalledWith(tabs.activeId(), "https://blocked-badware.test/win");
-  uiCommands.dispose();
 });
 
-test("editing shows the whole address and rests on the host", async () => {
+test.each([false, true])(
+  "the location shortcut waits for the expanded sidebar, with blur %s",
+  async (blur) => {
+    await uiCommands.init();
+    const { screen, input } = await field({ sidebarVisible: false }, { url: null });
+    emitNativeEvent("uiCommand", "url.focus");
+    await expect.poll(attention.wanted).toBe(true);
+    expect(document.activeElement).not.toBe(input);
+    if (blur) window.dispatchEvent(new Event("blur"));
+    await screen.rerender({ sidebarVisible: true });
+    await tick();
+    expect(document.activeElement === input).toBe(!blur);
+    expect(attention.wanted()).toBe(false);
+  },
+);
+
+test("the location shortcut on a page-less compact sidebar opens the launcher", async () => {
+  await uiCommands.init();
+  const { input } = await field({ compact: true, sidebarVisible: false }, { url: null });
+  emitNativeEvent("uiCommand", "url.focus");
+  await expect.poll(() => native.run.mock.calls.length).toBe(1);
+  expect(native.run).toHaveBeenCalledWith("launcher.toggle");
+  expect(document.activeElement).not.toBe(input);
+});
+
+test("editing shows the whole address and rests on it", async () => {
   const { input } = await field();
-  expect(input.value).toBe("www.wikipedia.org");
+  expect(input.value).toBe("https://www.wikipedia.org/wiki/Premium");
   input.focus();
   await expect.poll(() => input.value).toBe("https://www.wikipedia.org/wiki/Premium");
   input.blur();
-  await expect.poll(() => input.value).toBe("www.wikipedia.org");
+  await expect.poll(() => input.value).toBe("https://www.wikipedia.org/wiki/Premium");
 });
 
 test("a press anywhere else in the chrome ends editing", async () => {
@@ -167,7 +197,7 @@ test("a press anywhere else in the chrome ends editing", async () => {
   expect(document.activeElement).toBe(input);
   elsewhere.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
   expect(document.activeElement).not.toBe(input);
-  await expect.poll(() => input.value).toBe("www.wikipedia.org");
+  await expect.poll(() => input.value).toBe("https://www.wikipedia.org/wiki/Premium");
   elsewhere.remove();
 });
 
@@ -190,7 +220,7 @@ test("a native blocked-popup projection is visible without changing the address"
   await expect.element(card).toHaveTextContent("Pop-up blocked");
   await expect.element(card).toHaveTextContent("example.com");
   await expect.element(card.getByRole("button", { name: "Open" })).toBeVisible();
-  expect(input.value).toBe("www.wikipedia.org");
+  expect(input.value).toBe("https://www.wikipedia.org/wiki/Premium");
 });
 
 test("a page's link for another app asks before it opens", async () => {
@@ -207,6 +237,45 @@ test("a page's link for another app asks before it opens", async () => {
   await expect.element(card.getByRole("checkbox")).not.toBeChecked();
   await card.getByRole("button", { name: "Cancel" }).click();
   expect(native.answer).toHaveBeenLastCalledWith(tab.id, 4, "dismiss");
+});
+
+test("a download question answered in the sidebar never renders under the field", async () => {
+  const { screen } = await field({ requestInSidebar: true });
+  const tab = tabs.activeTab()!;
+  emitNativeEvent("tabChanged", {
+    ...tab,
+    projection_revision: stamp(),
+    page_request: {
+      kind: "download",
+      request: 3,
+      site: "files.example",
+      filename: "report.pdf",
+      allowed: false,
+      unclicked: false,
+    },
+    page_request_serial: 6,
+  });
+  const card = screen.getByRole("alertdialog");
+  await expect.element(card).toHaveTextContent("Allow downloads from files.example?");
+  // The one card stands outside the address form, where the sidebar shows it.
+  expect(screen.container.querySelectorAll('[role="alertdialog"]')).toHaveLength(1);
+  expect(card.element().closest("form")).toBeNull();
+  await card.getByRole("button", { name: "Allow" }).click();
+  expect(native.answer).toHaveBeenLastCalledWith(tab.id, 6, "allow");
+});
+
+test("any page request answered in the sidebar renders there, not under the field", async () => {
+  const { screen } = await field({ requestInSidebar: true });
+  const tab = tabs.activeTab()!;
+  emitNativeEvent("tabChanged", {
+    ...tab,
+    projection_revision: stamp(),
+    page_request: { kind: "popup", host: "example.com", site: null },
+  });
+  const card = screen.getByRole("alertdialog");
+  await expect.element(card).toHaveTextContent("Pop-up blocked");
+  expect(screen.container.querySelectorAll('[role="alertdialog"]')).toHaveLength(1);
+  expect(card.element().closest("form")).toBeNull();
 });
 
 test("a page that stopped responding offers to wait or reload", async () => {
@@ -294,7 +363,7 @@ test("a new tab, an internal page and a blank page have no site to be told of", 
   await expect.poll(() => told(internal)).toBeNull();
   internal.unmount();
 
-  const about = await pageWithout({ url: "about:blank" });
+  const about = await pageWithout({ url: "about:blank" }, "about:blank");
   await expect.poll(() => told(about)).toBeNull();
 });
 
@@ -317,14 +386,14 @@ test("the field itself carries no site glyph and no zoom badge", async () => {
     .not.toBeInTheDocument();
 });
 
-async function pageWithout(change: Record<string, unknown>) {
+async function pageWithout(change: Record<string, unknown>, shown = "") {
   const { screen, input } = await field();
   emitNativeEvent("tabChanged", {
     ...tabs.activeTab()!,
     projection_revision: stamp(),
     ...change,
   });
-  await expect.poll(() => input.value).toBe("");
+  await expect.poll(() => input.value).toBe(shown);
   return screen;
 }
 

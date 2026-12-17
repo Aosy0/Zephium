@@ -241,6 +241,7 @@ const APPEARANCE_LIGHT: u8 = 1;
 const APPEARANCE_DARK: u8 = 2;
 
 const EVENT_ITEMS: &str = "zephium:items";
+const EVENT_ACTIVE_TAB: &str = "zephium:active-tab";
 const EVENT_TAB: &str = "zephium:tab";
 const EVENT_FAVICONS: &str = "zephium:favicons";
 const EVENT_EXTENSION_ACTIONS: &str = "zephium:extension-actions";
@@ -1769,6 +1770,9 @@ struct ResourceChanged {
 struct ItemsChanged(zephium_ipc::ItemsState);
 
 #[derive(Clone, Debug, Serialize, Deserialize, specta::Type, Event)]
+struct ActiveTabChanged(zephium_ipc::ActiveTabState);
+
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type, Event)]
 struct TabChanged(zephium_ipc::TabView);
 
 #[derive(Clone, Debug, Serialize, Deserialize, specta::Type, Event)]
@@ -2180,6 +2184,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ui_info,
             ui_ready,
             caption_replay,
+            set_caption_frame,
             menu_popup,
             add_menu_popup,
             tab_menu_popup,
@@ -2261,6 +2266,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             swipe::SwipeScroll,
             account::AccountChanged,
             ItemsChanged,
+            ActiveTabChanged,
             FaviconsChanged,
             ResourceChanged,
             notes::NotesChanged,
@@ -2533,7 +2539,7 @@ pub(crate) fn apply_chrome_presentation(
       const address = document.querySelector("[data-zephium-address]");
       if (!(address instanceof HTMLInputElement)) return rejected;
       let expected = "";
-      try {{ expected = new URL(tab.url).host; }} catch (_) {{ return rejected; }}
+      try {{ expected = new URL(tab.url).href; }} catch (_) {{ return rejected; }}
       if (address.value !== expected) {{
         address.value = expected;
         address.dispatchEvent(new Event("input", {{ bubbles: true }}));
@@ -2602,10 +2608,10 @@ pub(crate) fn restore_browser_chrome(
         const failure = active.failure;
         const failed = !!failure && (failure.covers_page || (!active.loading && (!active.url || active.availability?.state === 'sleeping')));
         const shown = failed ? failure.url : active.url;
-        let host = '';
-        try {{ host = shown ? new URL(shown).host : ''; }} catch {{ return ''; }}
-        if (address.value !== host) {{ address.value = host; address.dispatchEvent(new Event('input', {{ bubbles: true }})); }}
-        if (address.value !== host) return '';
+        let expected = '';
+        try {{ expected = shown ? new URL(shown).href : ''; }} catch {{ return ''; }}
+        if (address.value !== expected) {{ address.value = expected; address.dispatchEvent(new Event('input', {{ bubbles: true }})); }}
+        if (address.value !== expected) return '';
         if (!!document.querySelector('[data-zephium-new-tab]') !== ((active.content ?? 'web') === 'web' && !active.url && !active.loading && !failed)) return '';
       }}
       void document.documentElement.getBoundingClientRect();
@@ -4106,6 +4112,23 @@ pub(crate) fn app_setting(key: &str) -> Option<String> {
     APP_STORE.get().and_then(|store| store.app_setting(key))
 }
 
+/// Where the caption stands when the address field is placed above the page:
+/// inside that band, centred on the caption's own height. Zero leaves it at
+/// the window's top edge, for the sidebar arrangement.
+#[cfg(target_os = "windows")]
+fn caption_top(address_at_top: bool) -> f64 {
+    if address_at_top {
+        // The frame pulls the band up over the shell's own padding, so the
+        // strip the person sees runs from the window's edge to the page:
+        // centre the caption in that whole strip, not in the field's row of it.
+        let strip = zephium_core::layout::Metrics::default().padding
+            + zephium_core::layout::ADDRESS_BAR_HEIGHT;
+        (strip - crate::platform::windows::caption_height()) / 2.0
+    } else {
+        0.0
+    }
+}
+
 /// The appearance the app shows, which is the person's choice when they made
 /// one. A window's own theme reports the system's, so a light app on a dark
 /// Mac would otherwise paint its window and tint its glass for dark.
@@ -4524,6 +4547,7 @@ fn execute_tab_menu_action(
         "bookmark" => dispatch_operation(app, &shell, tab_action(TabAction::Bookmark)),
         "closeOthers" => dispatch_operation(app, &shell, tab_action(TabAction::CloseOthers)),
         "closeBelow" => dispatch_operation(app, &shell, tab_action(TabAction::CloseBelow)),
+        "discard" => dispatch_operation(app, &shell, tab_action(TabAction::Discard)),
         "keep" => dispatch_operation(app, &shell, keep(true)),
         "stopCapture" => match capture {
             Some(navigation) => dispatch_operation(
@@ -4918,6 +4942,19 @@ fn caption_replay(caller: WebviewWindow) {
     if authorize(&caller, CallerPolicy::Main, "caption_replay") {
         #[cfg(target_os = "windows")]
         platform::imp::replay_caption(&caller);
+    }
+}
+
+/// The frame's band draws the window's own buttons, so the native caption
+/// stands down while the band is on screen.
+#[tauri::command]
+#[specta::specta]
+fn set_caption_frame(caller: WebviewWindow, drawn: bool) {
+    if authorize(&caller, CallerPolicy::Main, "set_caption_frame") {
+        #[cfg(target_os = "windows")]
+        platform::imp::set_caption_frame(&caller, drawn);
+        #[cfg(not(target_os = "windows"))]
+        let _ = drawn;
     }
 }
 
@@ -5901,7 +5938,7 @@ fn sidebar_menu_popup(
     extensions: Vec<SidebarMenuExtension>,
     manage_extensions: bool,
 ) -> bool {
-    if !authorize(&caller, CallerPolicy::Main, "sidebar_menu_popup") {
+    if !authorize(&caller, SIDEBAR_MENU_CALLER, "sidebar_menu_popup") {
         return false;
     }
     let Ok(inner_size) = caller.inner_size() else {
@@ -5921,10 +5958,10 @@ fn sidebar_menu_popup(
     ) else {
         return false;
     };
-    let keymap = keymap_overrides(&app);
     let Ok(menu) = build_sidebar_menu(
         &app,
-        &keymap,
+        app.try_state::<keymap::Keymap>()
+            .is_some_and(|keymap| keymap.has_home_page()),
         site_protected,
         can_hide,
         can_clear_data,
@@ -6710,14 +6747,7 @@ const TAB_MENU_CLEAR_SITE_DATA_COMMAND: &str = "tab.clearSiteData";
 /// Registry command delivered to the frame, which owns sidebar presentation.
 const SIDEBAR_COMPACT_COMMAND: &str = "sidebar.toggleCompact";
 
-/// The rail cannot show a navigation cluster, so the collapsed menu carries
-/// the whole one rather than a subset of it.
-const SIDEBAR_MENU_COMMAND_IDS: [&str; 4] = [
-    "nav.back",
-    "nav.forward",
-    "nav.reload",
-    SIDEBAR_COMPACT_COMMAND,
-];
+const SIDEBAR_MENU_CALLER: CallerPolicy = CallerPolicy::Main;
 
 const PROTECTION_SITE_COMMAND: &str = "protection.site";
 const PROTECTION_HIDE_COMMAND: &str = "protection.hide";
@@ -6738,7 +6768,7 @@ const BOOKMARK_MENU_ACTION_IDS: [&str; 6] = [
     "bookmarkmenu.removeFolder",
 ];
 
-const TAB_MENU_ACTION_IDS: [&str; 14] = [
+const TAB_MENU_ACTION_IDS: [&str; 15] = [
     "tabmenu.reload",
     "tabmenu.duplicate",
     "tabmenu.copyLink",
@@ -6746,6 +6776,7 @@ const TAB_MENU_ACTION_IDS: [&str; 14] = [
     "tabmenu.keep",
     "tabmenu.unkeep",
     "tabmenu.split",
+    "tabmenu.discard",
     "tabmenu.close",
     "tabmenu.closeOthers",
     "tabmenu.closeBelow",
@@ -6754,7 +6785,8 @@ const TAB_MENU_ACTION_IDS: [&str; 14] = [
     "tabmenu.stopCapture",
     "tabmenu.clearSiteData",
 ];
-const TAB_MENU_CLEAR_SITE_DATA: usize = 13;
+const TAB_MENU_CLEAR_SITE_DATA: usize = 14;
+const TAB_MENU_DISCARD: usize = 7;
 
 /// What the tab menu can offer for the tab it opens on, as the sidebar sees
 /// it. Only availability: the shell checks every action again.
@@ -6763,6 +6795,8 @@ struct TabMenuContext {
     /// A web page is loaded, so it can be copied, duplicated or bookmarked.
     page: bool,
     can_split: bool,
+    /// A background web page still has a live view that can be released.
+    can_discard: bool,
     essential: bool,
     /// Other open tabs exist to close.
     others: bool,
@@ -6777,12 +6811,26 @@ struct TabMenuContext {
     media_only: bool,
 }
 
+/// The collapsed rail puts navigation first, with Home when it has a page.
+fn append_sidebar_navigation(
+    has_home: bool,
+    mut append: impl FnMut(&'static str) -> tauri::Result<()>,
+) -> tauri::Result<()> {
+    for id in ["nav.back", "nav.forward", "nav.reload"] {
+        append(id)?;
+    }
+    if has_home {
+        append("nav.home")?;
+    }
+    Ok(())
+}
+
 /// `site_protected` is the page's protection standing, absent where site
 /// controls do not apply; the frame owns both actions, and clearing the data
 /// of a page, offered where the page keeps any.
 fn build_sidebar_menu(
     handle: &tauri::AppHandle,
-    overrides: &std::collections::HashMap<String, String>,
+    has_home: bool,
     site_protected: Option<bool>,
     can_hide: bool,
     can_clear_data: bool,
@@ -6794,11 +6842,12 @@ fn build_sidebar_menu(
         PredefinedMenuItem,
     };
 
-    let resolved = zephium_core::commands::resolve(overrides);
-    let back = build_command_menu_item(handle, &resolved, SIDEBAR_MENU_COMMAND_IDS[0])?;
-    let forward = build_command_menu_item(handle, &resolved, SIDEBAR_MENU_COMMAND_IDS[1])?;
-    let reload = build_command_menu_item(handle, &resolved, SIDEBAR_MENU_COMMAND_IDS[2])?;
-    let compact = build_command_menu_item(handle, &resolved, SIDEBAR_MENU_COMMAND_IDS[3])?;
+    let resolved = zephium_core::commands::resolve(&keymap_overrides(handle));
+    let menu = Menu::new(handle)?;
+    append_sidebar_navigation(has_home, |id| {
+        menu.append(&build_command_menu_item(handle, &resolved, id)?)
+    })?;
+    let compact = build_command_menu_item(handle, &resolved, SIDEBAR_COMPACT_COMMAND)?;
     let separator = PredefinedMenuItem::separator(handle)?;
 
     let protection = match site_protected {
@@ -6843,7 +6892,7 @@ fn build_sidebar_menu(
     let manage =
         MenuItemBuilder::with_id("extensions.manage", menu_text::label("Manage Extensions…"))
             .build(handle)?;
-    let mut items: Vec<&dyn IsMenuItem<tauri::Wry>> = vec![&back, &forward, &reload];
+    let mut items: Vec<&dyn IsMenuItem<tauri::Wry>> = Vec::new();
     if let Some((rule, site, hide)) = &protection {
         items.extend([rule as &dyn IsMenuItem<tauri::Wry>, site, hide]);
     }
@@ -6865,9 +6914,7 @@ fn build_sidebar_menu(
     items.extend([&separator as &dyn IsMenuItem<tauri::Wry>, &compact]);
 
     #[cfg(target_os = "macos")]
-    {
-        Menu::with_items(handle, &items)
-    }
+    menu.append_items(&items)?;
     #[cfg(not(target_os = "macos"))]
     {
         let window_separator = PredefinedMenuItem::separator(handle)?;
@@ -6880,8 +6927,9 @@ fn build_sidebar_menu(
             &maximize,
             &close,
         ]);
-        Menu::with_items(handle, &items)
+        menu.append_items(&items)?;
     }
+    Ok(menu)
 }
 
 fn build_chrome_menu(
@@ -6950,6 +6998,11 @@ fn build_tab_menu(
         item(4, "Add to Essentials", context.page)?
     };
     let split = item(6, "Open in Split View", context.can_split)?;
+    let discard = item(
+        TAB_MENU_DISCARD,
+        "Release Background Tab",
+        context.can_discard,
+    )?;
     let mute = if !zephium_engine::page_mute_supported() {
         None
     } else if context.muted {
@@ -6983,6 +7036,7 @@ fn build_tab_menu(
         &first,
         &keep,
         &split,
+        &discard,
     ];
     if let Some(move_to) = &move_to {
         items.push(move_to);
@@ -7699,6 +7753,9 @@ fn finish_browser_setup(
             page_assist::observe_items(&state);
             emit_to_privileged(&emit_handle, MAIN_LABEL, EVENT_ITEMS, &state)
         }
+        Projection::ActiveTab(state) => {
+            emit_to_privileged(&emit_handle, MAIN_LABEL, EVENT_ACTIVE_TAB, &state)
+        }
         Projection::Tab(tab) => {
             #[cfg(feature = "adblock-qa")]
             blocker_bench::tab(&tab);
@@ -7760,6 +7817,14 @@ fn finish_browser_setup(
             #[cfg(target_os = "macos")]
             if let Some(value) = id.strip_prefix("preference.ui.reduce-motion=") {
                 panel::set_reduce_motion(value == "true");
+            }
+            #[cfg(target_os = "windows")]
+            if let Some(value) = id.strip_prefix("preference.ui.caption-shift=") {
+                platform::windows::set_caption_shift(&emit_handle, value == "true");
+            }
+            #[cfg(target_os = "windows")]
+            if let Some(value) = id.strip_prefix("preference.ui.address-position=") {
+                platform::windows::set_caption_top(&emit_handle, caption_top(value == "top"));
             }
             if let Some(alert) = id.strip_prefix("focus.alert=") {
                 focus_alerts::phase_ended(&emit_handle, alert);
@@ -8224,6 +8289,8 @@ fn finish_browser_setup(
                     // Fallback for platform/programmatic destruction paths
                     // that do not emit a preventable close request first.
                     tauri::WindowEvent::Destroyed => {
+                        #[cfg(target_os = "windows")]
+                        platform::imp::unwatch_middle_clicks(&resize_window);
                         #[cfg(target_os = "windows")]
                         if !platform::imp::remove_privileged_version_observer(MAIN_LABEL) {
                             diagnostic!(
@@ -8858,6 +8925,20 @@ pub fn run() {
                         #[cfg(target_os = "windows")]
                         setup_privileged_environments,
                     )?;
+                    // The main window exists only once setup has built it,
+                    // and a task posted to the main thread before that runs
+                    // at once against no window at all; settle the caption
+                    // preferences here, where they reach the installed one.
+                    #[cfg(target_os = "windows")]
+                    platform::windows::set_caption_shift(
+                        app.handle(),
+                        app_setting("ui.caption-shift").as_deref() == Some("true"),
+                    );
+                    #[cfg(target_os = "windows")]
+                    platform::windows::set_caption_top(
+                        app.handle(),
+                        caption_top(app_setting("ui.address-position").as_deref() == Some("top")),
+                    );
                 }
                 Ok(())
             })();
@@ -9701,6 +9782,7 @@ mod tests {
                 "tabmenu.keep",
                 "tabmenu.unkeep",
                 "tabmenu.split",
+                "tabmenu.discard",
                 "tabmenu.close",
                 "tabmenu.closeOthers",
                 "tabmenu.closeBelow",
@@ -9934,20 +10016,46 @@ mod tests {
         // Compact is a real sidebar width, so the native floor has to admit
         // the rail rather than reject it as out of bounds.
         assert!(super::sidebar_width_in_bounds(56.0));
-        assert_eq!(
-            super::SIDEBAR_MENU_COMMAND_IDS,
-            [
-                "nav.back",
-                "nav.forward",
-                "nav.reload",
-                super::SIDEBAR_COMPACT_COMMAND
-            ]
-        );
-        for id in super::SIDEBAR_MENU_COMMAND_IDS {
+    }
+
+    #[test]
+    fn the_rail_menu_keeps_navigation_in_order_and_only_offers_home_when_configured() {
+        let keymap = super::keymap::Keymap::default();
+        assert!(!keymap.has_home_page());
+        assert!(!keymap.follow_preference("tabs.home", "https://example.com/"));
+        assert!(!keymap.follow_preference("tabs.new-page", ""));
+        let mut items = Vec::new();
+        super::append_sidebar_navigation(keymap.has_home_page(), |id| {
+            items.push(id);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(items, ["nav.back", "nav.forward", "nav.reload", "nav.home"]);
+        for id in items.into_iter().chain([super::SIDEBAR_COMPACT_COMMAND]) {
             assert!(
                 zephium_core::commands::get(id).is_some(),
                 "collapsed sidebar menu references an unregistered command: {id}"
             );
+        }
+        for home in ["", "not a URL"] {
+            keymap.follow_preference("tabs.home", "https://example.com/");
+            keymap.follow_preference("tabs.home", home);
+            let mut items = Vec::new();
+            super::append_sidebar_navigation(keymap.has_home_page(), |id| {
+                items.push(id);
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(items, ["nav.back", "nav.forward", "nav.reload"]);
+        }
+    }
+
+    #[test]
+    fn only_the_main_frame_may_open_the_rail_menu() {
+        let policy = super::SIDEBAR_MENU_CALLER;
+        assert!(super::caller_allowed(policy, super::MAIN_LABEL));
+        for caller in [super::overlay::PANEL_LABEL, "content", ""] {
+            assert!(!super::caller_allowed(policy, caller));
         }
     }
 
@@ -10268,8 +10376,26 @@ mod tests {
         assert!(dispatch < row && row < title && title < address && address < new_tab);
         assert!(new_tab < layout);
         assert!(barrier.contains("tab.projection_revision"));
+        assert!(barrier.contains("new URL(tab.url).href"));
         assert!(barrier.contains("zephium-presentation-v1:"));
         assert!(barrier.contains("eval_with_callback"));
+    }
+
+    #[test]
+    fn browser_return_barrier_restores_the_full_address_the_frame_shows() {
+        let source = include_str!("lib.rs");
+        let barrier = source
+            .split("pub(crate) fn restore_browser_chrome(")
+            .nth(1)
+            .expect("browser return barrier")
+            .split("/// What the launcher draws from the theme")
+            .next()
+            .expect("bounded browser return barrier");
+
+        assert!(barrier.contains("new URL(shown).href"));
+        assert!(barrier.contains("failure.url : active.url"));
+        assert!(barrier.contains("address.value !== expected"));
+        assert!(barrier.contains("address.dispatchEvent(new Event('input'"));
     }
 
     #[test]
@@ -10315,7 +10441,14 @@ mod tests {
         assert!(row.contains("data-zephium-tab-id={tab.id}"));
         assert!(row.contains(r#"data-zephium-tab-url={tab.url ?? ""}"#));
         assert!(row.contains("data-zephium-projection-revision={tab.projection_revision}"));
-        assert!(list.contains("{#each displayUnits as unit, index (unit.key)}"));
+        assert!(list.contains("{#each renderedUnits as { unit, index } (unit.key)}"));
+        // A virtual window must never pull the active row out of the DOM: the
+        // presentation barrier looks the active row up synchronously.
+        assert!(list.contains("virtualRow={virtualPosition}"));
+        assert!(list.contains("visibleUnits[pinnedPosition]!"));
+        assert!(list
+            .contains("activeVisibleIndex < virtual.start || activeVisibleIndex >= virtual.end"));
+        assert!(row.contains("class:virtual-pin={virtualRow !== undefined}"));
         assert!(list.contains("<SplitGroupRow"));
         assert!(split_group.contains("<TabRow"));
         for sentinel in [
@@ -10380,6 +10513,32 @@ mod tests {
 
         assert!(framework_result.is_ok());
         assert_eq!(captured, Some("simulated setup admission failure"));
+    }
+
+    #[test]
+    fn caption_preferences_are_settled_after_the_main_window_is_built() {
+        let source = include_str!("lib.rs");
+        let production = source
+            .split("#[cfg(test)]")
+            .next()
+            .expect("desktop production source");
+        let setup = production
+            .split(".setup(move |app| {")
+            .nth(1)
+            .and_then(|body| body.split(".build(context)").next())
+            .expect("bounded initial setup");
+        // A task posted to the main thread during setup runs at once, before
+        // any window exists, so both preferences must be settled after it.
+        let built = setup
+            .find("finish_browser_setup(")
+            .expect("browser setup continuation");
+        for preference in ["set_caption_shift(", "set_caption_top("] {
+            let call = setup
+                .find(preference)
+                .expect("caption preference at startup");
+            assert!(built < call, "{preference} must follow the main window");
+            assert_eq!(setup.matches(preference).count(), 1);
+        }
     }
 
     #[test]
@@ -11257,6 +11416,33 @@ mod tests {
                 "{forbidden}"
             );
         }
+    }
+
+    #[test]
+    fn macos_bundle_ranks_web_url_handler_as_default_candidate() {
+        let bundle = plist::Value::from_reader_xml(include_bytes!("../Info.plist").as_slice())
+            .expect("valid bundle plist");
+        let types = bundle
+            .as_dictionary()
+            .and_then(|bundle| bundle.get("CFBundleURLTypes"))
+            .and_then(plist::Value::as_array)
+            .expect("URL types");
+        assert!(types
+            .iter()
+            .filter_map(plist::Value::as_dictionary)
+            .any(|entry| {
+                entry.get("LSHandlerRank").and_then(plist::Value::as_string) == Some("Default")
+                    && entry
+                        .get("CFBundleURLSchemes")
+                        .and_then(plist::Value::as_array)
+                        .is_some_and(|schemes| {
+                            ["http", "https"].iter().all(|scheme| {
+                                schemes
+                                    .iter()
+                                    .any(|value| value.as_string() == Some(*scheme))
+                            })
+                        })
+            }));
     }
 
     #[test]

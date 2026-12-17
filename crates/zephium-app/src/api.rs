@@ -231,6 +231,9 @@ pub enum TabAction {
     CloseOthers,
     /// Closes the open tabs listed after this one.
     CloseBelow,
+    /// Releases every loaded background tab's live view while keeping the
+    /// tabs; they reload on return.
+    Discard,
 }
 
 /// Space mutations from chrome, menus and keys. The shell checks each

@@ -22,6 +22,8 @@
   import { IS_MAC } from "$shared/platform";
   import type { TabSelection } from "../lib/tab-selection.svelte";
   import { isSelectionModifier } from "../lib/tab-selection";
+  import { revealTab } from "../lib/reveal-tab";
+  import { VirtualRows } from "../lib/virtual-rows.svelte";
 
   let {
     entries,
@@ -37,6 +39,7 @@
     rangeOrder,
     onVisibleOrder,
     selectionEscapeBlocked = false,
+    scroller,
   }: {
     /** Lay the tiles out in rows of this many even columns, filling upwards. */
     columns?: number;
@@ -50,20 +53,29 @@
     section: SidebarSectionView;
     variant?: "list" | "essentials";
     essentialTile?: Snippet<[TabTileProps]>;
+    /** The scroll parent, when this is a sidebar list sharing one scroller. */
+    scroller?: HTMLElement;
     label: string;
     splitting: boolean;
     onSelect: (id: string) => void;
   } = $props();
 
+  type DisplayUnit = ReturnType<typeof sidebarDisplayUnits>[number];
   let displayUnits = $derived(sidebarDisplayUnits(section, entries, tabs.splitGroup()));
   const folded = new SvelteSet<string>();
-  let hiddenUnits = $derived(collapsedSidebarUnits(displayUnits, folded, tabs.activeId()));
+  const noHidden = new Set<string>();
+  let hiddenUnits = $derived(
+    folded.size === 0 ? noHidden : collapsedSidebarUnits(displayUnits, folded, tabs.activeId()),
+  );
+  const visibleUnits = $derived(
+    displayUnits.flatMap((unit, index) => (hiddenUnits.has(unit.key) ? [] : [{ unit, index }])),
+  );
 
   const selectable = $derived(selection !== undefined && variant === "list" && !splitting);
   const selectedIds = $derived(selectable ? (selection?.value.ids ?? []) : []);
   const visibleOrder = $derived(
-    displayUnits.flatMap((unit) => {
-      if (hiddenUnits.has(unit.key) || unit.kind === "folder") return [];
+    visibleUnits.flatMap(({ unit }) => {
+      if (unit.kind === "folder") return [];
       return unit.kind === "split" ? unit.tabs.map((entry) => entry.tab.id) : [unit.tab.id];
     }),
   );
@@ -74,8 +86,14 @@
     const current = selection;
     if (!current) return;
     const scope = JSON.stringify([tabs.profile()?.id, tabs.activeSpaceId()]);
-    const order = rangeOrder ?? visibleOrder;
-    const ids = tabs.tabs().flatMap((tab) => (order.includes(tab.id) ? [tab.id] : []));
+    // Every sidebar tab list receives a selection; avoid scanning the tab
+    // model until there is actually a range to reconcile.
+    if (current.value.ids.length === 0) {
+      untrack(() => current.bind(scope));
+      return;
+    }
+    const order = new Set(rangeOrder ?? visibleOrder);
+    const ids = tabs.tabs().flatMap((tab) => (order.has(tab.id) ? [tab.id] : []));
     const split = splitting;
     untrack(() => {
       current.reconcile(scope, ids);
@@ -151,6 +169,46 @@
   // state changing moves nothing, so only a change of order or membership
   // is measured at all.
   let list = $state<HTMLUListElement>();
+  const virtual = new VirtualRows({
+    count: () => (variant === "list" ? visibleUnits.length : 0),
+    scroller: () => scroller,
+    list: () => list,
+  });
+  const renderedUnits = $derived(
+    variant === "list" ? visibleUnits.slice(virtual.start, virtual.end) : visibleUnits,
+  );
+  const activeId = $derived(tabs.activeId());
+  const activeVisibleIndex = $derived.by(() => {
+    if (variant !== "list" || activeId === null) return -1;
+    return visibleUnits.findIndex(({ unit }) =>
+      unit.kind === "tab"
+        ? unit.tab.id === activeId
+        : unit.kind === "split"
+          ? unit.tabs.some((entry) => entry.tab.id === activeId)
+          : false,
+    );
+  });
+  const pinnedPosition = $derived(
+    activeVisibleIndex >= 0 &&
+      (activeVisibleIndex < virtual.start || activeVisibleIndex >= virtual.end)
+      ? activeVisibleIndex
+      : -1,
+  );
+  $effect(() => virtual.wire());
+  let shownActive: string | null = null;
+  $effect(() => {
+    const id = tabs.activeId();
+    const follow = preferences.value("tabs.auto-scroll") === "true";
+    if (!follow || id === null || id === shownActive) {
+      shownActive = id;
+      return;
+    }
+    shownActive = id;
+    if (variant !== "list" || !scroller) return;
+    untrack(() => {
+      if (!revealTab(scroller, id) && activeVisibleIndex >= 0) virtual.reveal(activeVisibleIndex);
+    });
+  });
   const motion = new ListMotion({ enter: () => (variant === "essentials" ? "grow" : "rise") });
   let shape = $derived(
     `${displayUnits.map((unit) => unit.key).join(" ")}|${[...hiddenUnits].join(" ")}`,
@@ -223,6 +281,69 @@
   data-close-buttons={preferences.value("tabs.close-button")}
   data-tab-list-background={variant === "list" || undefined}
 >
+  {#snippet sidebarRow(unit: DisplayUnit, index: number, virtualPosition: number | undefined)}
+    {#if unit.kind === "folder"}
+      <FolderRow
+        motionKey={unit.key}
+        expanded={!folded.has(unit.key) || showsChild(index, unit.depth)}
+        ontoggle={() => toggleFolder(unit.key)}
+        name={unit.node.kind.name}
+        depth={unit.depth}
+        class={variant === "essentials" ? "col-span-full" : ""}
+      />
+    {:else if unit.kind === "split"}
+      <SplitGroupRow
+        motionKey={unit.key}
+        virtualRow={virtualPosition}
+        tabs={unit.tabs.map((entry) => entry.tab)}
+        activeId={tabs.activeId()}
+        {selectedIds}
+        {splitting}
+        closable={section === "today"}
+        class={variant === "essentials" ? "col-span-full" : ""}
+        onSelect={select}
+        onClose={tabs.close}
+        onContextMenu={handleContextMenu}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
+      />
+    {:else if variant === "essentials" && unit.depth === 0 && essentialTile}
+      {@render essentialTile({
+        tab: unit.tab,
+        active: unit.tab.id === tabs.activeId(),
+        splitCandidate: splitting && unit.tab.id !== tabs.activeId(),
+        onSelect: select,
+        onContextMenu: handleContextMenu,
+        onPointerDown: handlePointerDown,
+        onPointerMove: handlePointerMove,
+        onPointerUp: handlePointerUp,
+        onPointerCancel: handlePointerCancel,
+      })}
+    {:else}
+      <TabRow
+        cascade={cascadeFrom + index}
+        virtualRow={virtualPosition}
+        tab={unit.tab}
+        active={unit.tab.id === tabs.activeId()}
+        selected={selectedIds.includes(unit.tab.id)}
+        multiSelecting={selectedIds.length >= 2}
+        depth={unit.depth}
+        closable={section === "today" && !tabs.loneNewTab(unit.tab.id)}
+        class={variant === "essentials" ? "col-span-full" : ""}
+        splitCandidate={splitting && unit.tab.id !== tabs.activeId()}
+        onSelect={select}
+        onClose={tabs.close}
+        onContextMenu={handleContextMenu}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
+      />
+    {/if}
+  {/snippet}
+
   <ul
     bind:this={list}
     class:flex={variant === "list"}
@@ -233,76 +354,19 @@
     class:tab-list-rows={variant === "list"}
     data-tab-list-background={variant === "list" || undefined}
     role="list"
+    style:padding-top={variant === "list" ? virtual.padTop : undefined}
+    style:padding-bottom={variant === "list" ? virtual.padBottom : undefined}
   >
-    {#each displayUnits as unit, index (unit.key)}
-      {#if unit.kind === "folder"}
-        <FolderRow
-          motionKey={unit.key}
-          expanded={!folded.has(unit.key) || showsChild(index, unit.depth)}
-          ontoggle={() => toggleFolder(unit.key)}
-          name={unit.node.kind.name}
-          depth={unit.depth}
-          class={[
-            variant === "essentials" ? "col-span-full" : "",
-            hiddenUnits.has(unit.key) ? "hidden" : "",
-          ].join(" ")}
-        />
-      {:else if unit.kind === "split"}
-        <SplitGroupRow
-          motionKey={unit.key}
-          tabs={unit.tabs.map((entry) => entry.tab)}
-          activeId={tabs.activeId()}
-          {selectedIds}
-          {splitting}
-          closable={section === "today"}
-          class={[
-            variant === "essentials" ? "col-span-full" : "",
-            hiddenUnits.has(unit.key) ? "hidden" : "",
-          ].join(" ")}
-          onSelect={select}
-          onClose={tabs.close}
-          onContextMenu={handleContextMenu}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerCancel}
-        />
-      {:else if variant === "essentials" && unit.depth === 0 && essentialTile}
-        {@render essentialTile({
-          tab: unit.tab,
-          active: unit.tab.id === tabs.activeId(),
-          splitCandidate: splitting && unit.tab.id !== tabs.activeId(),
-          onSelect: select,
-          onContextMenu: handleContextMenu,
-          onPointerDown: handlePointerDown,
-          onPointerMove: handlePointerMove,
-          onPointerUp: handlePointerUp,
-          onPointerCancel: handlePointerCancel,
-        })}
-      {:else}
-        <TabRow
-          cascade={cascadeFrom + index}
-          tab={unit.tab}
-          active={unit.tab.id === tabs.activeId()}
-          selected={selectedIds.includes(unit.tab.id)}
-          multiSelecting={selectedIds.length >= 2}
-          depth={unit.depth}
-          closable={section === "today" && !tabs.loneNewTab(unit.tab.id)}
-          class={[
-            variant === "essentials" ? "col-span-full" : "",
-            hiddenUnits.has(unit.key) ? "hidden" : "",
-          ].join(" ")}
-          splitCandidate={splitting && unit.tab.id !== tabs.activeId()}
-          onSelect={select}
-          onClose={tabs.close}
-          onContextMenu={handleContextMenu}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerCancel}
-        />
-      {/if}
+    {#each renderedUnits as { unit, index } (unit.key)}
+      {@render sidebarRow(unit, index, undefined)}
     {/each}
+    {#if pinnedPosition >= 0}
+      {@render sidebarRow(
+        visibleUnits[pinnedPosition]!.unit,
+        visibleUnits[pinnedPosition]!.index,
+        pinnedPosition,
+      )}
+    {/if}
   </ul>
 </nav>
 
@@ -351,6 +415,7 @@
 
   /* One pixel between rows read as a stack of stripes rather than a list. */
   .tab-list-rows {
+    position: relative;
     gap: var(--sidebar-row-gap);
   }
 </style>

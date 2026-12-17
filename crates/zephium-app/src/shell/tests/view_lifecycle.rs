@@ -63,6 +63,121 @@ fn final_discard_veto_preserves_view_and_replays_latest_foreground_navigation() 
 }
 
 #[test]
+fn manual_discard_releases_a_hidden_view_even_when_sleeping_is_off() {
+    let (mut shell, _, screen) = setup();
+    shell.residency.warm_view_limit = 10;
+    shell.residency.live_view_pressure_limit = 24;
+    shell.handle(Command::Bootstrap);
+    shell.handle(Command::SetAppSetting {
+        key: "performance.sleep".into(),
+        value: "false".into(),
+    });
+    let candidate = active_id(&screen);
+    navigate_and_commit(&mut shell, candidate, "release.example");
+    shell.handle(Command::Open);
+    let active = active_id(&screen);
+    navigate_and_commit(&mut shell, active, "foreground.example");
+    assert!(shell.residency.discard_probes.is_empty());
+
+    // The menu is opened on the foreground tab; it still releases the loaded
+    // background tab while the foreground view stays protected.
+    shell.handle(Command::TabAction {
+        id: active,
+        action: TabAction::Discard,
+    });
+    let (id, probe) = first_probing_discard(&shell);
+    assert_eq!(id, candidate);
+    acknowledge_safe_discard(&mut shell, candidate, probe);
+    assert!(!shell.items.tab(candidate).unwrap().has_view());
+    assert!(shell.items.tab(active).unwrap().has_view());
+
+    // With no loaded background tab left, the same action is a no-op.
+    shell.handle(Command::TabAction {
+        id: active,
+        action: TabAction::Discard,
+    });
+    assert!(shell.residency.discard_probes.is_empty());
+}
+
+#[test]
+fn manual_discard_retries_a_background_view_protected_by_an_automatic_refusal() {
+    let (mut shell, _, screen) = setup();
+    shell.residency.warm_view_limit = 1;
+    shell.residency.live_view_pressure_limit = 1;
+    shell.handle(Command::Bootstrap);
+    let candidate = active_id(&screen);
+    navigate_and_commit(&mut shell, candidate, "protected.example");
+    shell.handle(Command::Open);
+    let active = active_id(&screen);
+    navigate_and_commit(&mut shell, active, "foreground.example");
+    let (_, probe) = first_probing_discard(&shell);
+    shell.handle(Command::Engine(EngineEvent::DiscardSafety {
+        id: candidate,
+        probe,
+        can_discard: false,
+    }));
+    assert!(shell
+        .residency
+        .discard_protected_until
+        .contains_key(&candidate));
+    assert!(shell.residency.discard_probes.is_empty());
+
+    shell.handle(Command::TabAction {
+        id: active,
+        action: TabAction::Discard,
+    });
+    assert!(!shell
+        .residency
+        .discard_protected_until
+        .contains_key(&candidate));
+    let (id, probe) = first_probing_discard(&shell);
+    assert_eq!(id, candidate);
+    acknowledge_safe_discard(&mut shell, candidate, probe);
+    assert!(!shell.items.tab(candidate).unwrap().has_view());
+}
+
+#[test]
+fn manual_discard_releases_every_hidden_view_in_one_action() {
+    let (mut shell, _, screen) = setup();
+    shell.residency.warm_view_limit = 10;
+    shell.residency.live_view_pressure_limit = 24;
+    shell.handle(Command::Bootstrap);
+    shell.handle(Command::SetAppSetting {
+        key: "performance.sleep".into(),
+        value: "false".into(),
+    });
+    let first = active_id(&screen);
+    navigate_and_commit(&mut shell, first, "first.example");
+    shell.handle(Command::Open);
+    let second = active_id(&screen);
+    navigate_and_commit(&mut shell, second, "second.example");
+    shell.handle(Command::Open);
+    let active = active_id(&screen);
+    navigate_and_commit(&mut shell, active, "foreground.example");
+
+    shell.handle(Command::TabAction {
+        id: active,
+        action: TabAction::Discard,
+    });
+    let probes: Vec<(ItemId, DiscardProbeId)> = shell
+        .residency
+        .discard_probes
+        .iter()
+        .map(|(id, state)| match state {
+            PendingDiscardProbe::Probing { probe, .. } => (*id, *probe),
+            PendingDiscardProbe::Closing { .. } => panic!("expected probing discard"),
+        })
+        .collect();
+    assert_eq!(probes.len(), 2);
+    for (id, probe) in probes {
+        acknowledge_safe_discard(&mut shell, id, probe);
+    }
+    assert!(!shell.items.tab(first).unwrap().has_view());
+    assert!(!shell.items.tab(second).unwrap().has_view());
+    assert!(shell.items.tab(active).unwrap().has_view());
+}
+
+#[test]
 fn rejected_discard_admission_clears_closing_without_losing_residency() {
     let (mut shell, engine, screen) = setup();
     shell.residency.warm_view_limit = 1;

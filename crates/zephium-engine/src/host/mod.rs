@@ -410,6 +410,7 @@ impl Drop for ObservedView {
             }
             use wry::WebViewExtWindows;
             if !self.native_close_attempted {
+                crate::platform::imp::middle_click::forget_view(self.view.hwnd());
                 self.native_close_attempted = true;
                 if let Err(debt) = self.view.close() {
                     let debt = OwnedWindowsCleanupDebt::new(debt, self.native_resource.take());
@@ -439,6 +440,7 @@ impl ObservedView {
             .content_policy_registration
             .take()
             .is_some_and(|registration| registration.retire().is_err());
+        crate::platform::imp::middle_click::forget_view(self.view.hwnd());
         self.native_close_attempted = true;
         let debt = self
             .view
@@ -667,6 +669,16 @@ pub(crate) struct EngineHost {
             crate::platform::imp::PageSnapshot,
         ),
     >,
+    #[cfg(target_os = "windows")]
+    windows_discard_candidates: HashMap<ItemId, discard::WindowsDiscardCandidate>,
+    // Promoted by a verified final discard and consumed by the physical close.
+    #[cfg(target_os = "windows")]
+    windows_prepared_states: HashMap<ItemId, discard::WindowsDiscardedState>,
+    #[cfg(target_os = "windows")]
+    windows_discarded_states: HashMap<ItemId, discard::WindowsDiscardedState>,
+    // A recreated view's history and scroll, until the tab navigates again.
+    #[cfg(target_os = "windows")]
+    windows_restored: HashMap<ItemId, discard::WindowsRestoredHistory>,
     user_content: scripts::UserContentRegistry,
     /// Shared with every live view's key handler, so a rebinding reaches
     /// open pages without rebuilding them.

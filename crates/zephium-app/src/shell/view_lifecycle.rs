@@ -222,6 +222,9 @@ pub(super) struct ResidencyState {
     pub(super) next_discard_probe: u64,
     pub(super) discard_probes: std::collections::HashMap<ItemId, PendingDiscardProbe>,
     pub(super) discard_protected_until: std::collections::HashMap<ItemId, std::time::Instant>,
+    /// Background pages the person explicitly asked to release, bypassing the
+    /// idle/notification/warm thresholds until probed or cancelled.
+    manual_discard: std::collections::HashSet<ItemId>,
     /// While a warm spare may be waiting, the last browsing activity.
     pub(super) spare_activity: Option<std::time::Instant>,
 }
@@ -263,6 +266,7 @@ impl Default for ResidencyState {
             next_discard_probe: 0,
             discard_probes: std::collections::HashMap::new(),
             discard_protected_until: std::collections::HashMap::new(),
+            manual_discard: std::collections::HashSet::new(),
             spare_activity: None,
         }
     }
@@ -809,6 +813,13 @@ impl Shell {
         // is minimized. Dormancy may hide them, but discard must not destroy a
         // split the user expects to reappear atomically.
         let protected = self.discard_protected_leaves();
+        let items = &self.items;
+        self.residency.manual_discard.retain(|id| {
+            !protected.contains(id)
+                && items
+                    .tab(*id)
+                    .is_some_and(|tab| tab.has_view() && !tab.loading)
+        });
         self.record_inactive_leaves(&protected, &shown);
         self.refresh_notification_sleep();
         let live_count = self.items.view_ids().len();
@@ -1051,8 +1062,49 @@ impl Shell {
     /// sleeping off only critical OS pressure, where the alternative is the
     /// OS killing renderers outright, may still discard. A page that keeps
     /// running is not asked: the probe would refuse it, and over and over.
+    /// Starts a user-requested release of every loaded background tab; the
+    /// normal probe and safety policy still decide whether each can actually
+    /// be discarded.
+    pub(super) fn request_background_discard(&mut self) -> bool {
+        let protected = self.discard_protected_leaves();
+        let candidates: Vec<ItemId> = self
+            .items
+            .view_ids()
+            .into_iter()
+            .filter(|id| {
+                !protected.contains(id)
+                    && self
+                        .items
+                        .tab(*id)
+                        .is_some_and(|tab| tab.has_view() && !tab.loading && tab.url.is_some())
+                    && !self.keeps_running(*id)
+            })
+            .collect();
+        if candidates.is_empty() {
+            return false;
+        }
+        let mut waiting = false;
+        for id in candidates {
+            self.residency.manual_discard.insert(id);
+            // The user is explicitly asking to retry now; do not let an earlier
+            // automatic refusal's backoff turn the action into a silent no-op.
+            self.residency.discard_protected_until.remove(&id);
+            waiting |= !self.residency.discard_probes.contains_key(&id);
+        }
+        if waiting {
+            self.maintain_views();
+        }
+        true
+    }
+
     fn wants_discard(&self, id: ItemId, live_count: usize, warm: &Warmth) -> bool {
-        if self.site_kept_awake(id, false) || self.keeps_running(id) {
+        if self.keeps_running(id) {
+            return false;
+        }
+        if self.residency.manual_discard.contains(&id) {
+            return true;
+        }
+        if self.site_kept_awake(id, false) {
             return false;
         }
         if self.discard_is_urgent(live_count) {
@@ -1120,6 +1172,7 @@ impl Shell {
     }
 
     fn protect_discard_candidate(&mut self, id: ItemId) {
+        self.residency.manual_discard.remove(&id);
         self.residency.discard_protected_until.insert(
             id,
             std::time::Instant::now() + self.residency.discard_protected_retry,
@@ -1127,6 +1180,7 @@ impl Shell {
     }
 
     pub(super) fn cancel_discard_probe(&mut self, id: ItemId) {
+        self.residency.manual_discard.remove(&id);
         match self.residency.discard_probes.get_mut(&id) {
             Some(PendingDiscardProbe::Closing {
                 probe, recreate, ..
@@ -1376,6 +1430,7 @@ impl Shell {
     }
 
     pub(super) fn record_view_retirement(&mut self, id: ItemId) {
+        self.residency.manual_discard.remove(&id);
         self.tab_previews.invalidate_capture(id);
         self.residency.resident_since.remove(&id);
         self.residency.inactive_since.remove(&id);

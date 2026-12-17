@@ -67,20 +67,23 @@ test("search results keep their ranking", () => {
 });
 
 describe("when dates next read differently", () => {
-  const at = new Date(2026, 8, 25, 14, 30).getTime();
+  // Built when a test runs, not when the file is collected: v8 keeps the
+  // time zone a test stubbed after `vi.unstubAllEnvs` deletes the variable, so
+  // a wall clock made at collection time can read differently at run time.
+  const at = () => new Date(2026, 8, 25, 14, 30).getTime();
 
   test("a day's dates change at midnight", () => {
-    expect(untilTomorrow(at)).toBe(9.5 * 60 * 60 * 1000);
+    expect(untilTomorrow(at())).toBe(9.5 * 60 * 60 * 1000);
   });
 
   test("an edit reads 'now', then minutes, then a time", () => {
-    const edit = at - 10_000;
-    expect(untilEditedChanges(edit, at)).toBe(35_000);
+    const edit = at() - 10_000;
+    expect(untilEditedChanges(edit, at())).toBe(35_000);
     // 45s reads "1 minute"; it reads "2 minutes" from 90s.
-    expect(untilEditedChanges(at - 45_000, at)).toBe(45_000);
-    expect(untilEditedChanges(at - 60_000, at)).toBe(30_000);
+    expect(untilEditedChanges(at() - 45_000, at())).toBe(45_000);
+    expect(untilEditedChanges(at() - 60_000, at())).toBe(30_000);
     // The last minute before it turns into a time of day.
-    expect(untilEditedChanges(at - 44.8 * 60_000, at)).toBe(12_000);
-    expect(untilEditedChanges(at - 60 * 60_000, at)).toBe(untilTomorrow(at));
+    expect(untilEditedChanges(at() - 44.8 * 60_000, at())).toBe(12_000);
+    expect(untilEditedChanges(at() - 60 * 60_000, at())).toBe(untilTomorrow(at()));
   });
 });

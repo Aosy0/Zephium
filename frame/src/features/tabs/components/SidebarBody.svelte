@@ -3,11 +3,14 @@
   import { rememberScroll } from "$shared/ui/scroll-memory";
   import { Add01Icon } from "@hugeicons/core-free-icons";
   import { tabs } from "$domain/tabs";
+  import { preferences } from "$domain/preferences";
   import Icon from "$shared/ui/Icon";
   import type { SidebarEntry } from "../lib/sidebar-model";
   import TabList from "./TabList.svelte";
+  import TabScrollbar from "./TabScrollbar.svelte";
   import TabSelectionBar from "./TabSelectionBar.svelte";
   import { TabSelection } from "../lib/tab-selection.svelte";
+  import { revealTab } from "../lib/reveal-tab";
   import SpaceBar from "./SpaceBar.svelte";
   import SpacePeek from "./SpacePeek.svelte";
   import { remember } from "../lib/space-memory";
@@ -32,6 +35,7 @@
 
   const selection = new TabSelection();
   const backgroundClick = openOnBackgroundMiddleClick(tabs.open);
+  const barShown = $derived(preferences.value("tabs.scrollbar") === "true");
   export function clearSelection() {
     selection.clear();
   }
@@ -46,6 +50,7 @@
   const order = $derived(tabs.spaces().map((space) => space.id));
   let stage = $state<HTMLElement>();
   let sheet = $state<HTMLElement>();
+  let scroller = $state<HTMLElement>();
   // The neighbours are drawn only while a swipe has them in view.
   let peeking = $state(false);
   const at = $derived(order.indexOf(tabs.activeSpaceId() ?? ""));
@@ -77,6 +82,16 @@
       shownSpace = next;
     });
   });
+  // Opening or closing a tab never leaves the active one out of view.
+  let shownActive: string | null = null;
+  $effect(() => {
+    const id = tabs.activeId();
+    const follow = preferences.value("tabs.auto-scroll") === "true";
+    untrack(() => {
+      if (follow && id !== null && id !== shownActive) revealTab(scroller, id);
+      shownActive = id;
+    });
+  });
 </script>
 
 <!--
@@ -86,19 +101,16 @@
   Pinned tabs are separated by a rule rather than a heading: the rule says
   "these stay" without spending a row on a word, and the rows themselves carry
   the difference by having no close control.
+
+  The scroller opts out of the sidebar's deep drag region: a press on the
+  scrollbar belongs to the scrollbar, not to a window drag. The bar itself is
+  drawn by TabScrollbar, because a thumb as long as the list's ratio is a
+  sliver to grab once a space holds a thousand tabs.
 -->
-<!-- Opening a tab never scrolls away with the tabs it adds to. -->
-{#if spaced}<SpaceBar {extras} onOpenChange={(open) => (spacePanelOpen = open)} />{:else}<div
-    class="new-tab-slot"
-    data-cascade
-    style:--cascade={0}
-  >
-    <button type="button" class="new-tab" onclick={tabs.open}>
-      <Icon icon={Add01Icon} size={16} />
-      <span>{m.new_tab()}</span>
-    </button>
-    {@render extras?.()}
-  </div>{/if}
+<!-- Opening a tab never scrolls away with the tabs it adds to. In a spaced
+     sidebar the plus sits at the end of the rail (see SpaceBar); without
+     spaces new tabs join the bottom of the list, so the plus follows them. -->
+{#if spaced}<SpaceBar {extras} onOpenChange={(open) => (spacePanelOpen = open)} />{/if}
 
 <div
   bind:this={stage}
@@ -107,44 +119,65 @@
 >
   <div bind:this={sheet} class="space-sheet">
     {#if peeking && before}<SpacePeek space={before} side="prev" />{/if}
-    <div
-      data-sheet="current"
-      data-tabs-drop
-      data-under-panel
-      use:rememberScroll={`${tabs.profile()?.id}/${tabs.activeSpaceId()}/tabs`}
-      class="tab-scroller scroll-edges"
-      data-glide-scroller
-      {...backgroundClick}
-    >
-      <TabList
-        {selection}
-        {rangeOrder}
-        onVisibleOrder={(order) => (pinnedOrder = order)}
-        selectionEscapeBlocked={spacePanelOpen}
-        entries={pinned}
-        section="pinned"
-        label={m.pinned_tabs()}
-        cascadeFrom={1}
-        {splitting}
-        {onSelect}
-      />
+    <div class="tab-scroll-shell">
+      <div
+        bind:this={scroller}
+        data-sheet="current"
+        data-tabs-drop
+        data-under-panel
+        use:rememberScroll={`${tabs.profile()?.id}/${tabs.activeSpaceId()}/tabs`}
+        class="tab-scroller scroll-edges"
+        class:scrolls-mark={barShown}
+        class:scroll-gutter={barShown}
+        data-tauri-drag-region="false"
+        data-glide-scroller
+        {...backgroundClick}
+      >
+        <TabList
+          {scroller}
+          {selection}
+          {rangeOrder}
+          onVisibleOrder={(order) => (pinnedOrder = order)}
+          selectionEscapeBlocked={spacePanelOpen}
+          entries={pinned}
+          section="pinned"
+          label={m.pinned_tabs()}
+          cascadeFrom={1}
+          {splitting}
+          {onSelect}
+        />
 
-      {#if pinned.length > 0}
-        <div class="tab-divider" aria-hidden="true"></div>
-      {/if}
+        {#if pinned.length > 0}
+          <div class="tab-divider" aria-hidden="true"></div>
+        {/if}
 
-      <TabList
-        {selection}
-        {rangeOrder}
-        onVisibleOrder={(order) => (todayOrder = order)}
-        selectionEscapeBlocked={spacePanelOpen}
-        entries={today}
-        section="today"
-        label={m.open_tabs()}
-        cascadeFrom={pinned.length + 1}
-        {splitting}
-        {onSelect}
-      />
+        <TabList
+          {scroller}
+          {selection}
+          {rangeOrder}
+          onVisibleOrder={(order) => (todayOrder = order)}
+          selectionEscapeBlocked={spacePanelOpen}
+          entries={today}
+          section="today"
+          label={m.open_tabs()}
+          cascadeFrom={pinned.length + 1}
+          {splitting}
+          {onSelect}
+        />
+
+        {#if !spaced}
+          <!-- Below the last row, inside the drop region: the room under it
+               stays the end of the list, so a tab dropped here joins the end. -->
+          <div class="new-tab-slot" data-cascade style:--cascade={0}>
+            <button type="button" class="new-tab" onclick={tabs.open}>
+              <Icon icon={Add01Icon} size={16} />
+              <span>{m.new_tab()}</span>
+            </button>
+            {@render extras?.()}
+          </div>
+        {/if}
+      </div>
+      {#if barShown}<TabScrollbar {scroller} revision={tabs.tabs().length} />{/if}
     </div>
     <TabSelectionBar {selection} />
     {#if peeking && after}<SpacePeek space={after} side="next" />{/if}
@@ -170,6 +203,16 @@
     min-height: 0;
   }
 
+  /* The list and the bar beside it. The bar is pinned to this box rather than
+     to the list, or it would scroll away with the rows it measures. */
+  .tab-scroll-shell {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
   .tab-scroller {
     min-height: 0;
     flex: 1;
@@ -186,9 +229,10 @@
 
   .new-tab-slot {
     display: flex;
-    flex: none;
+    flex: 0 1 auto;
     align-items: center;
     gap: 2px;
+    min-inline-size: 0;
     padding-inline: var(--sidebar-inset);
     padding-block: 2px calc(var(--sidebar-row-gap) + 2px);
   }
@@ -198,6 +242,7 @@
     align-items: center;
     gap: 10px;
     width: 100%;
+    min-inline-size: 0;
     height: var(--row-sidebar);
     padding-inline: 8px;
     border: 0;

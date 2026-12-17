@@ -1,5 +1,6 @@
 #[path = "windows_caption.rs"]
 mod caption;
+pub(crate) use caption::height as caption_height;
 pub(crate) use caption::replay as replay_caption;
 #[path = "windows_menus.rs"]
 mod menus;
@@ -166,8 +167,23 @@ pub fn init(
         expected_user_data_folder,
         PrivilegedEnvironment::Own(on_runtime_update),
     );
+    if hardened.is_ok() {
+        if let Ok(hwnd) = window.hwnd() {
+            pointer::listen_buttons(hwnd, zephium_engine::record_middle_click);
+        }
+    }
     apply_material(window, true);
     hardened
+}
+
+fn middle_click_foreground_changed(owner: Option<windows::Win32::Foundation::HWND>) {
+    zephium_engine::watch_middle_clicks(owner);
+}
+
+pub fn unwatch_middle_clicks(window: &WebviewWindow) {
+    if let Ok(hwnd) = window.hwnd() {
+        pointer::forget_buttons(hwnd, zephium_engine::record_middle_click);
+    }
 }
 
 /// F10 and Alt+Space typed into the chrome WebView never reach the window, so
@@ -540,6 +556,34 @@ pub fn set_caption_suppressed(window: &WebviewWindow, suppressed: bool) {
 /// Keeps the caption out of a window the person made fullscreen themselves.
 pub fn set_caption_window_fullscreen(window: &WebviewWindow, fullscreen: bool) {
     caption::set_suppressed(window, caption::Suppression::Window, fullscreen);
+}
+
+/// Keeps the caption out of the band where the frame draws the window's own
+/// buttons itself.
+pub fn set_caption_frame(window: &WebviewWindow, drawn: bool) {
+    caption::set_suppressed(window, caption::Suppression::Frame, drawn);
+}
+
+/// Whether a revealed caption moves the page down, or stands over it.
+pub fn set_caption_shift(app: &tauri::AppHandle, enabled: bool) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        for window in handle.webview_windows().into_values() {
+            caption::set_shift_enabled(&window, enabled);
+        }
+    });
+}
+
+/// Where the caption stands: in the band the frame keeps for an address field
+/// above the page it stays there, instead of waiting for the pointer; zero
+/// returns it to the window's top edge. Logical pixels.
+pub fn set_caption_top(app: &tauri::AppHandle, top: f64) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        for window in handle.webview_windows().into_values() {
+            caption::set_top(&window, top);
+        }
+    });
 }
 
 pub(crate) fn set_window_fullscreen(window: &WebviewWindow, enter: bool) -> tauri::Result<()> {

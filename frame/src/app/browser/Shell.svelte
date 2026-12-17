@@ -13,10 +13,18 @@
   import { commands, type TabView } from "$shared/ipc/bindings";
   import { newTabImage } from "$session/newtab-background.svelte";
   import SkyLight from "./SkyLight.svelte";
+  import CaptionButtons from "./CaptionButtons.svelte";
   import RenderBoundary from "$shared/ui/RenderBoundary";
   import { loadClearSiteData, loadSettings } from "$features/settings";
   import { EssentialTile } from "$features/essentials";
-  import { AddressField, SiteDetails, SiteHead, findInPage } from "$features/address";
+  import {
+    ActivePageRequest,
+    AddressField,
+    SiteDetails,
+    SiteHead,
+    findInPage,
+    type SitePage,
+  } from "$features/address";
   import { SidebarPagePermission } from "$features/permissions";
   import { Dock } from "$features/dock";
   import { DownloadPulse, DownloadStatus } from "$features/downloads";
@@ -34,7 +42,7 @@
   import { selectionGlide } from "$features/tabs";
   import * as tabDrag from "$session/tab-drag.svelte";
   import { requestTab } from "$session/work-tab.svelte";
-  import { expanded as sidebarWidth, expandBriefly } from "$session/sidebar-mode.svelte";
+  import { expanded as sidebarWidth, expandBriefly, isCompact } from "$session/sidebar-mode.svelte";
   import { uiCommands as ui } from "$domain/ui-commands";
   import { untrack, type Component, type Snippet } from "svelte";
   import { clearRequest } from "$domain/site-data";
@@ -243,6 +251,14 @@
   // own head, as Work does.
   let toolPage = $derived(browserPage.toolPage());
   let besideRail = $derived(paneled || toolPage);
+  // The address field sits above the tab list, or, when chosen, above the page.
+  // Work keeps its own column wherever the field is: its pages fill the window.
+  const addressAtTop = $derived(preferences.value("ui.address-position") === "top");
+  const addressInSidebar = $derived(!addressAtTop || inWork);
+  // With the field above the page, a card under it would fall under the
+  // native page view and overflow the fixed-height band; the sidebar column
+  // asks instead, while it is a full column beside the rail.
+  const requestInSidebar = $derived(addressAtTop && !inWork && !isCompact() && !besideRail);
   let incognito = $derived(tabs.profile()?.kind === "incognito");
   // The column's body settles in only when the environment changes, never on launch.
   let modeSwitched = $state(false);
@@ -304,16 +320,21 @@
   let tree = $derived(sidebarTree(tabs.sidebarNodes(), tabs.tabs()));
   let keptBeside = $derived(tree.favorites.slice(0, beside));
   let keptAbove = $derived(tree.favorites.slice(beside));
+  let activeTab = $derived(tabs.activeTab());
   // The rail shows one flat list. Folders and split grouping are shapes that
   // need labels, so they stay in the expanded body.
-  let railTabs = $derived(
-    tabs.tabs().filter((tab) => !railEssentials.some((essential) => essential.id === tab.id)),
-  );
   let railEssentials = $derived(
     tree.favorites.flatMap((entry) => (entry.kind === "tab" ? [entry.tab] : [])),
   );
+  let railEssentialIds = $derived(new Set(railEssentials.map((tab) => tab.id)));
+  let railTabs = $derived(tabs.tabs().filter((tab) => !railEssentialIds.has(tab.id)));
   // Beside a tool the rail keeps only the current tab; the switcher holds the rest.
-  let railCurrent = $derived(railTabs.filter((tab) => tab.id === tabs.activeId()));
+  let railCurrent = $derived.by(() => {
+    const active = tabs.activeId();
+    return activeTab !== undefined && activeTab.id === active && !railEssentialIds.has(active)
+      ? [activeTab]
+      : [];
+  });
   const openSwitcher = () => void commands.tabSwitcherOpen().catch(() => false);
   let railClosable = $derived(
     new Set(tree.today.flatMap((entry) => (entry.kind === "tab" ? [entry.tab.id] : []))),
@@ -326,9 +347,30 @@
   // Loaded when a command first asks to clear a site's data, then kept: the
   // dialog closes itself, and a native modal must never be removed while open.
   let ClearSiteData = $state.raw<Component | null>(null);
+  let clearProfile = $derived(tabs.profile()?.id);
   $effect(() => {
-    if (clearRequest.pending() && !untrack(() => ClearSiteData))
-      void loadClearSiteData().then((module) => (ClearSiteData = module.default));
+    const target = clearRequest.pending();
+    if (!target) return;
+    if (target.profile !== clearProfile) {
+      clearRequest.dismiss();
+      return;
+    }
+    if (untrack(() => ClearSiteData)) return;
+
+    let live = true;
+    void loadClearSiteData().then(
+      (module) => {
+        if (live) ClearSiteData = module.default;
+      },
+      () => {
+        if (!live || clearRequest.pending() !== target || clearProfile !== target.profile) return;
+        clearRequest.dismiss();
+        notices.show(m.surface_render_failed(), "data");
+      },
+    );
+    return () => {
+      live = false;
+    };
   });
 
   let handledCommand = 0;
@@ -451,6 +493,27 @@
 
 <!-- The chrome view starts at the window's corner in every shape and draws
      the gutter itself, which stays a place to drag the window by. -->
+<!-- The page controls that ride the address field, in either placement. -->
+{#snippet addressTrailing(page: SitePage | null)}
+  <UtilityTray
+    label={page === null
+      ? m.utilities()
+      : page.warning
+        ? m.site_info_label_status({ status: page.warning })
+        : m.site_info_label()}
+    warning={page?.warning}
+  >
+    {#snippet children(open)}
+      {#snippet siteHead(name: string | null, control?: Snippet)}
+        <SiteHead {page} label={name}>{@render control?.()}</SiteHead>
+      {/snippet}
+      <BlockerShield {open} head={page ? siteHead : undefined} />
+      <ExtensionsSection />
+      <SiteDetails {page} {open} />
+    {/snippet}
+  </UtilityTray>
+{/snippet}
+
 <div
   class="shell flex h-screen w-screen p-2"
   data-tauri-drag-region
@@ -462,14 +525,19 @@
 >
   {#if !newTabImage()}<SkyLight shown={skyShown} />{/if}
   <Sidebar
-    >{#snippet browserBody(compact)}
+    >{#snippet browserBody(compact, sidebarVisible)}
       {#if compact && (inWork || besideRail)}
-        {#if !inWork && !(toolPage && !paneled)}<AddressField {compact} /><StoreInstallRail />{/if}
+        {#if !inWork && !(toolPage && !paneled)}
+          {#if addressInSidebar}<AddressField {compact} {sidebarVisible} />{/if}<StoreInstallRail />
+        {/if}
         {#if paneled && IS_WINDOWS}
           {#if browserPage.currentPage() === "settings"}<ModeTabs compact standalone />{/if}
           <div class="rail-search"><SidebarSearch /></div>
         {:else if paneled}<ModeTabs compact standalone />{/if}
-      {:else if compact}<AddressField {compact} /><StoreInstallRail />
+      {:else if compact}{#if addressInSidebar}<AddressField
+            {compact}
+            {sidebarVisible}
+          />{/if}<StoreInstallRail />
       {:else if !incognito && preferences.enabled("work")}<div class="sidebar-head">
           <ModeTabs />
         </div>{/if}
@@ -491,29 +559,14 @@
             whole column, field included; the tray rides the field itself,
             because everything in it acts on the page the field names.
           -->
-            <AddressField {compact}>
-              {#snippet trailing(page)}
-                <UtilityTray
-                  label={page === null
-                    ? m.utilities()
-                    : page.warning
-                      ? m.site_info_label_status({ status: page.warning })
-                      : m.site_info_label()}
-                  warning={page?.warning}
-                >
-                  {#snippet children(open)}
-                    {#snippet siteHead(name: string | null, control?: Snippet)}
-                      <SiteHead {page} label={name}>{@render control?.()}</SiteHead>
-                    {/snippet}
-                    <BlockerShield {open} head={page ? siteHead : undefined} />
-                    <ExtensionsSection />
-                    <SiteDetails {page} {open} />
-                  {/snippet}
-                </UtilityTray>
-              {/snippet}
-            </AddressField>
+            {#if addressInSidebar}<AddressField
+                {compact}
+                {sidebarVisible}
+                trailing={addressTrailing}
+              />{/if}
             <!-- Work floats its page over the whole window, sidebar included. -->
             {#if !inWork}<SidebarPagePermission />{/if}
+            {#if requestInSidebar}<ActivePageRequest />{/if}
 
             <HidingBar />
             {#if splitting}<div class="flex shrink-0 items-center gap-1 px-3 pb-1">
@@ -621,7 +674,13 @@
           />{/snippet}</LazyView
       >{/snippet}</Sidebar
   >
-  <div class="stage-column">
+  <div class="stage-column" class:windows-caption={IS_WINDOWS && addressAtTop}>
+    {#if addressAtTop && !inWork}
+      <div class="stage-address" class:windows-caption={IS_WINDOWS} data-tauri-drag-region>
+        <AddressField trailing={addressTrailing} {requestInSidebar} />
+        {#if IS_WINDOWS}<CaptionButtons />{/if}
+      </div>
+    {/if}
     {#if browserPage.navigationFailed()}<div class="navigation-error" role="alert">
         {m.browser_nav_failed()}
       </div>{/if}
@@ -639,8 +698,8 @@
           >
         </div>
       </main>
-    {:else if (tabs.activeTab()?.availability?.state === "waiting_for_capacity" || tabs.activeTab()?.availability?.state === "blocked_by_capacity") && browserPage.currentPage() === null}
-      {@const capacityTab = tabs.activeTab()}
+    {:else if (activeTab?.availability?.state === "waiting_for_capacity" || activeTab?.availability?.state === "blocked_by_capacity") && browserPage.currentPage() === null}
+      {@const capacityTab = activeTab}
       <main class="internal-stage">
         {#if capacityTab}<LazyView
             loader={loadTabCapacityState}
@@ -650,8 +709,8 @@
             >{#snippet children(View)}<View tab={capacityTab} />{/snippet}</LazyView
           >{/if}
       </main>
-    {:else if tabs.activeTab() && failedPane(tabs.activeTab()!) && browserPage.currentPage() === null}
-      {@const failedTab = tabs.activeTab()}
+    {:else if activeTab && failedPane(activeTab) && browserPage.currentPage() === null}
+      {@const failedTab = activeTab}
       {@const failure = failedTab?.failure}
       <!-- A page that could not be shown: the pane says why instead of staying blank. -->
       <main class="min-w-0 flex-1 ps-2">
@@ -808,6 +867,58 @@
   .stage-column > :global(main) {
     flex: 1;
     min-height: 0;
+  }
+
+  /* The field sits centred in the band, with a gutter of its own instead of
+     filling it: the empty strips beside it are the window's drag handles and
+     the gap the neighbouring controls keep. 940px stops a short URL from
+     owning the whole top band. */
+  .stage-address {
+    position: relative;
+    display: flex;
+    flex: none;
+    align-items: center;
+    height: 38px;
+    padding-inline: 14px;
+  }
+
+  /* The window's own buttons sit in the band's right end: three 44px buttons
+     and their padding, the 138px `windows_caption_paint.rs` lays out, with
+     8px more beside them. Keep that column clear of the field.
+     The band also takes the shell's own 8px padding above it, so the field is
+     centred between the window's edge and the page (7px above and below)
+     instead of sitting 8px high; the buttons keep the same 7px. */
+  .stage-address.windows-caption {
+    height: 46px;
+    margin-block-start: -8px;
+    padding-inline-end: 146px;
+  }
+
+  /* The buttons run past the band's end to the window's edge, where the
+     native caption kept them: the band ends 8px inside the shell, and the
+     column is the paint's own 138px wide. */
+  .stage-address > :global(.caption-buttons) {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: -8px;
+    display: flex;
+    align-items: center;
+    inline-size: 138px;
+    padding-inline: 3px;
+  }
+
+  /* Work draws no address band, but the pinned caption still keeps that
+     column; keep its own top row clear of the buttons. */
+  .stage-column.windows-caption :global(.canvas-top) {
+    padding-inline-end: 138px;
+  }
+
+  .stage-address > :global(form) {
+    flex: 0 1 auto;
+    width: min(100%, 940px);
+    min-width: 0;
+    margin-inline: auto;
+    padding-bottom: 0;
   }
 
   .rail-search {

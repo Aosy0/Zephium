@@ -2,10 +2,12 @@
   import { rememberScroll } from "$shared/ui/scroll-memory";
   import type { TabView } from "$shared/ipc/bindings";
   import { tabs } from "$domain/tabs";
+  import { preferences } from "$domain/preferences";
   import FavIcon from "$shared/ui/FavIcon";
   import { favicons } from "$domain/favicons";
   import { Add01Icon, Cancel01Icon, GridViewIcon } from "@hugeicons/core-free-icons";
   import { tabFallbackIcon } from "../lib/tab-icon";
+  import { revealTab } from "../lib/reveal-tab";
   import Icon from "$shared/ui/Icon";
   import * as m from "$shared/i18n/messages";
   import { untrack } from "svelte";
@@ -16,12 +18,14 @@
   import AudioControl from "$shared/ui/AudioControl";
   import CaptureControl from "$shared/ui/CaptureControl";
   import SpacePeek from "./SpacePeek.svelte";
+  import TabScrollbar from "./TabScrollbar.svelte";
   import RailSpaces from "./RailSpaces.svelte";
   import { uiCommands as ui } from "$domain/ui-commands";
   import { remember } from "../lib/space-memory";
   import * as requests from "../lib/space-requests.svelte";
   import { arrive, spaceSwipe, stepSpace } from "../lib/space-swipe";
   import { closeOnMiddleClick, openOnBackgroundMiddleClick } from "../lib/middle-click";
+  import { VirtualRows } from "../lib/virtual-rows.svelte";
 
   let {
     entries,
@@ -52,6 +56,26 @@
 
   // Order and membership, never content: see TabList.
   let list = $state<HTMLUListElement>();
+  const virtual = new VirtualRows({
+    count: () => entries.length,
+    scroller: () => scroller,
+    list: () => list,
+  });
+  const railRows = $derived(
+    entries
+      .slice(virtual.start, virtual.end)
+      .map((tab, offset) => ({ tab, index: virtual.start + offset })),
+  );
+  const activeId = $derived(tabs.activeId());
+  const activeIndex = $derived(
+    activeId === null ? -1 : entries.findIndex((tab) => tab.id === activeId),
+  );
+  const pinnedIndex = $derived(
+    activeIndex >= 0 && (activeIndex < virtual.start || activeIndex >= virtual.end)
+      ? activeIndex
+      : -1,
+  );
+  $effect(() => virtual.wire());
   // The rail's rows reorder in place like the list's; let go over the kept
   // sites and the tab is kept, anywhere else and native decides (a page).
   const drag = new RowDrag({
@@ -70,6 +94,7 @@
   });
   const motion = new ListMotion({ enter: () => "rise" });
   const backgroundClick = openOnBackgroundMiddleClick(tabs.open);
+  const barShown = $derived(preferences.value("tabs.scrollbar") === "true");
 
   const space = $derived(tabs.profile()?.kind === "incognito" ? undefined : tabs.activeSpace());
   const order = $derived(tabs.spaces().map((entry) => entry.id));
@@ -101,6 +126,18 @@
       if (shownSpace !== null && next !== shownSpace && from !== -1 && to !== -1)
         arrive(stage, to > from ? 1 : -1);
       shownSpace = next;
+    });
+  });
+  // The rail is the tab bar in its compact shape, so it follows the same rule.
+  let shownActive: string | null = null;
+  $effect(() => {
+    const id = tabs.activeId();
+    const follow = preferences.value("tabs.auto-scroll") === "true";
+    untrack(() => {
+      if (follow && id !== null && id !== shownActive) {
+        if (!revealTab(scroller, id) && activeIndex >= 0) virtual.reveal(activeIndex);
+      }
+      shownActive = id;
     });
   });
   // Making or editing a space from a menu opens the column in place for it.
@@ -135,6 +172,72 @@
   `title` gives a real OS tooltip, which is the only label that can appear
   outside the chrome WebView's rectangle.
 -->
+{#snippet railRow(tab: TabView, index: number, virtualPosition: number | undefined)}
+  {@const active = tab.id === tabs.activeId()}
+  {@const canClose = closable.has(tab.id) && !tabs.loneNewTab(tab.id)}
+  <li
+    data-cascade
+    style:--cascade={index + 1}
+    style:--virtual-row={virtualPosition}
+    class:virtual-pin={virtualPosition !== undefined}
+    data-motion-key={`tab:${tab.id}`}
+    data-zephium-tab-id={tab.id}
+    data-zephium-tab-url={tab.url ?? ""}
+    data-zephium-projection-revision={tab.projection_revision}
+    data-audio-host
+  >
+    <button
+      type="button"
+      class="rail-item"
+      data-plate
+      title={tab.title || m.untitled_tab()}
+      aria-current={active ? "page" : undefined}
+      aria-label={tab.title || m.untitled_tab()}
+      oncontextmenu={(event) => handleContextMenu(event, tab)}
+      onpointerdown={(event) => drag.down(event, tab.id)}
+      onpointermove={(event) => drag.move(event)}
+      onpointerup={(event) => drag.up(event)}
+      onpointercancel={(event) => drag.cancel(event)}
+      onclick={() => !drag.swallowClick() && onSelect(tab.id)}
+      {...canClose ? closeOnMiddleClick(() => tabs.close(tab.id)) : {}}
+    >
+      <FavIcon
+        image={favicons.image(tab.icon)}
+        tone={favicons.tone(tab.icon)}
+        loading={tab.loading}
+        lit={active}
+        size={16}
+        fallback={tabFallbackIcon(tab.content)}
+        notched={!!tab.audio}
+      />
+      <span data-zephium-tab-label class="sr-only">{tab.title}</span>
+    </button>
+    {#if tab.capture}<span class="rail-capture"
+        ><CaptureControl
+          badge
+          site={tab.url ?? tab.title}
+          capture={tab.capture}
+          onOpen={(x, y) => tabs.openMediaMenu(tab.id, x, y)}
+        /></span
+      >{/if}
+    {#if tab.audio}<AudioControl
+        audio={tab.audio}
+        size={16}
+        onToggle={(muted) => void tabs.setMuted(tab.id, muted)}
+      />{/if}
+    <!-- A rail has no row to put a close control in, so it rides the
+             mark's corner, the way a notification's does. -->
+    {#if canClose}<button
+        type="button"
+        class="rail-close"
+        title={m.close_tab()}
+        aria-label={m.close_named_tab({ title: tab.title || m.untitled_tab() })}
+        onclick={() => tabs.close(tab.id)}
+        ><Icon icon={Cancel01Icon} size={8} strokeWidth={2.4} /></button
+      >{/if}
+  </li>
+{/snippet}
+
 {#if space && spaces}<div class="rail-spaces-slot" data-cascade style:--cascade={0}>
     <RailSpaces active={space} {roomy} />
   </div>{/if}
@@ -145,105 +248,57 @@
 >
   <div bind:this={sheet} class="rail-sheet">
     {#if peeking && before}<SpacePeek space={before} side="prev" rail />{/if}
-    <div
-      bind:this={scroller}
-      data-sheet="current"
-      use:rememberScroll={`${tabs.profile()?.id}/${tabs.activeSpaceId()}/rail`}
-      class="rail-scroller scroll-edges"
-      data-under-panel
-      data-glide-scroller
-      {...backgroundClick}
-    >
-      <ul
-        bind:this={list}
-        class="rail-list"
-        data-tabs-drop
-        data-tab-list-background
-        role="list"
-        aria-label={m.open_tabs()}
+    <div class="rail-scroll-shell">
+      <div
+        bind:this={scroller}
+        data-sheet="current"
+        use:rememberScroll={`${tabs.profile()?.id}/${tabs.activeSpaceId()}/rail`}
+        class="rail-scroller scroll-edges"
+        class:scrolls-mark={barShown}
+        class:scroll-gutter={barShown}
+        data-tauri-drag-region="false"
+        data-under-panel
+        data-glide-scroller
+        {...backgroundClick}
       >
-        {#each entries as tab, index (tab.id)}
-          {@const active = tab.id === tabs.activeId()}
-          <li
-            data-cascade
-            style:--cascade={index + 1}
-            data-motion-key={`tab:${tab.id}`}
-            data-zephium-tab-id={tab.id}
-            data-zephium-tab-url={tab.url ?? ""}
-            data-zephium-projection-revision={tab.projection_revision}
-            data-audio-host
-          >
-            <button
-              type="button"
-              class="rail-item"
-              data-plate
-              title={tab.title || m.untitled_tab()}
-              aria-current={active ? "page" : undefined}
-              aria-label={tab.title || m.untitled_tab()}
-              oncontextmenu={(event) => handleContextMenu(event, tab)}
-              onpointerdown={(event) => drag.down(event, tab.id)}
-              onpointermove={(event) => drag.move(event)}
-              onpointerup={(event) => drag.up(event)}
-              onpointercancel={(event) => drag.cancel(event)}
-              onclick={() => !drag.swallowClick() && onSelect(tab.id)}
-              {...closable.has(tab.id) ? closeOnMiddleClick(() => tabs.close(tab.id)) : {}}
-            >
-              <FavIcon
-                image={favicons.image(tab.icon)}
-                tone={favicons.tone(tab.icon)}
-                loading={tab.loading}
-                lit={active}
-                size={16}
-                fallback={tabFallbackIcon(tab.content)}
-                notched={!!tab.audio}
-              />
-              <span data-zephium-tab-label class="sr-only">{tab.title}</span>
-            </button>
-            {#if tab.capture}<span class="rail-capture"
-                ><CaptureControl
-                  badge
-                  site={tab.url ?? tab.title}
-                  capture={tab.capture}
-                  onOpen={(x, y) => tabs.openMediaMenu(tab.id, x, y)}
-                /></span
-              >{/if}
-            {#if tab.audio}<AudioControl
-                audio={tab.audio}
-                size={16}
-                onToggle={(muted) => void tabs.setMuted(tab.id, muted)}
-              />{/if}
-            <!-- A rail has no row to put a close control in, so it rides the
-             mark's corner, the way a notification's does. -->
-            {#if !tabs.loneNewTab(tab.id)}<button
+        <ul
+          bind:this={list}
+          class="rail-list"
+          data-tabs-drop
+          data-tab-list-background
+          role="list"
+          aria-label={m.open_tabs()}
+          style:padding-top={virtual.padTop}
+          style:padding-bottom={virtual.padBottom}
+        >
+          {#each railRows as { tab, index } (tab.id)}
+            {@render railRow(tab, index, undefined)}
+          {/each}
+          {#if pinnedIndex >= 0}
+            {@render railRow(entries[pinnedIndex]!, pinnedIndex, pinnedIndex)}
+          {/if}
+          <li data-cascade style:--cascade={entries.length + 1}>
+            {#if switcher}{@const label = m.tab_switcher_all({ count: tabs.tabs().length })}<button
                 type="button"
-                class="rail-close"
-                title={m.close_tab()}
-                aria-label={m.close_named_tab({ title: tab.title || m.untitled_tab() })}
-                onclick={() => tabs.close(tab.id)}
-                ><Icon icon={Cancel01Icon} size={8} strokeWidth={2.4} /></button
-              >{/if}
+                class="rail-item rail-new"
+                title={label}
+                aria-label={label}
+                onclick={switcher}
+              >
+                <Icon icon={GridViewIcon} size={16} />
+              </button>{:else}<button
+                type="button"
+                class="rail-item rail-new"
+                title={m.new_tab()}
+                aria-label={m.new_tab()}
+                onclick={tabs.open}
+              >
+                <Icon icon={Add01Icon} size={16} />
+              </button>{/if}
           </li>
-        {/each}
-        <li data-cascade style:--cascade={entries.length + 1}>
-          {#if switcher}{@const label = m.tab_switcher_all({ count: tabs.tabs().length })}<button
-              type="button"
-              class="rail-item rail-new"
-              title={label}
-              aria-label={label}
-              onclick={switcher}
-            >
-              <Icon icon={GridViewIcon} size={16} />
-            </button>{:else}<button
-              type="button"
-              class="rail-item rail-new"
-              title={m.new_tab()}
-              aria-label={m.new_tab()}
-              onclick={tabs.open}
-            >
-              <Icon icon={Add01Icon} size={16} />
-            </button>{/if}
-        </li>
-      </ul>
+        </ul>
+      </div>
+      {#if barShown}<TabScrollbar {scroller} revision={entries.length} />{/if}
     </div>
     {#if peeking && after}<SpacePeek space={after} side="next" rail />{/if}
   </div>
@@ -286,6 +341,16 @@
     min-height: 0;
   }
 
+  /* The rail and the bar beside it: pinned here so it does not move with the
+     rows it measures. */
+  .rail-scroll-shell {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
   .rail-scroller {
     display: flex;
     flex: 1;
@@ -299,6 +364,7 @@
   /* The expanded list's own pitch, row for row, so a tab sits at the same
      height in both shapes of the column. */
   .rail-list {
+    position: relative;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -342,6 +408,16 @@
 
   .rail-list > li {
     position: relative;
+  }
+
+  /* The virtual rail keeps the active row at its real position while the
+     rendered window is elsewhere. */
+  .rail-list > .virtual-pin {
+    position: absolute;
+    inset-inline: 0;
+    display: flex;
+    justify-content: center;
+    top: calc(var(--virtual-row) * (var(--row-sidebar) + var(--sidebar-row-gap)));
   }
 
   .rail-capture {

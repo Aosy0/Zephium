@@ -176,6 +176,16 @@ impl Shell {
             TabAction::Bookmark => self.operation_bookmark_page(Some(id)),
             TabAction::CloseOthers => self.operation_close_around(id, false),
             TabAction::CloseBelow => self.operation_close_around(id, true),
+            TabAction::Discard => {
+                if self.request_background_discard() {
+                    operation_result(
+                        OperationOutcome::Deferred,
+                        OperationReason::NativeWorkPending,
+                    )
+                } else {
+                    operation_result(OperationOutcome::NoOp, OperationReason::StateUnchanged)
+                }
+            }
         }
     }
 
@@ -599,7 +609,16 @@ impl Shell {
             return operation_result(OperationOutcome::NoOp, OperationReason::StateUnchanged);
         }
         let effects = self.focus_tab(id);
-        let native = self.commit(effects);
+        let own_view_only = effects.iter().all(
+            |effect| matches!(effect, Effect::CreateView { id: created, .. } if *created == id),
+        );
+        let native = if effects.is_empty() && active != Some(id) {
+            self.commit_active_tab()
+        } else if own_view_only {
+            self.commit_activated_tab(id, effects)
+        } else {
+            self.commit(effects)
+        };
         if discard_closing {
             operation_result(
                 OperationOutcome::Deferred,
@@ -968,6 +987,21 @@ impl Shell {
             self.search.include_history = value == "true";
         }
         self.tab_preferences.apply(&key, &value);
+        if key == "ui.address-position" {
+            let caption = if value == "top" {
+                zephium_core::layout::ADDRESS_BAR_HEIGHT
+            } else {
+                0.0
+            };
+            for window in self.windows.iter_mut() {
+                // Mini and app windows draw no address field; the band is the
+                // main window's.
+                if matches!(window.kind, zephium_core::windows::WindowKind::Main) {
+                    window.metrics.caption = caption;
+                }
+            }
+            let _ = self.relayout();
+        }
         if self.proxy.apply(&key, &value) {
             let server = self.proxy.server();
             let enabled = server.is_some();

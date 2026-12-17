@@ -117,6 +117,8 @@ fn owner_captures_before_default_and_restores_only_a_surviving_child() {
                 strip: HWND::default(),
                 edge: HWND::default(),
                 buttons: [HWND::default(); 3],
+                shift: false,
+                top: 0.0,
                 expanded: false,
                 suppressed: false,
                 suppressions: 0,
@@ -186,6 +188,89 @@ fn owner_captures_before_default_and_restores_only_a_surviving_child() {
                     assert!(focus.restored.is_empty());
                 }
             });
+        }
+    }
+}
+
+#[test]
+fn a_dragged_owner_takes_its_caption_along_before_it_moves() {
+    // SAFETY: off-screen fixture windows and a caption state confined to this
+    // thread; nothing here activates, paints or opens a profile.
+    unsafe {
+        let mut fixture = Fixture(Vec::new());
+        let owner = fixture.create(None);
+        let strip = fixture.create(None);
+        let edge = fixture.create(None);
+        for window in [owner, strip, edge] {
+            SetWindowPos(
+                window,
+                None,
+                100,
+                100,
+                200,
+                100,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+            .unwrap();
+        }
+        let state = Box::into_raw(Box::new(State {
+            window: None,
+            owner,
+            strip,
+            edge,
+            buttons: [HWND::default(); 3],
+            shift: false,
+            top: 0.0,
+            expanded: false,
+            suppressed: false,
+            suppressions: 0,
+            reveal_armed: false,
+            menu_open: false,
+            named: None,
+            reveal_block: None,
+            page_left: None,
+            dark: true,
+            previous_focus: HWND::default(),
+            reactivation_focus: HWND::default(),
+            // This fixture exercises the move, not caption painting.
+            laying_out: true,
+            hot_button: HWND::default(),
+            last_hot: HWND::default(),
+            sizing: false,
+            changing_state: false,
+            opacity: 0,
+            fade_from: 0,
+            fade_started: std::time::Instant::now(),
+            pressed_button: HWND::default(),
+            drag_start: None,
+            motion_paused: None,
+            surface: None,
+            geometry: None,
+            render_failed: false,
+            near_top: false,
+            on_caption: false,
+            announced: false,
+            pacer: None,
+            step_queued: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }));
+        assert!(SetWindowSubclass(owner, Some(owner_proc), ID, state as usize).as_bool());
+        // The move loop offers the next place before the owner goes there.
+        let proposed = RECT {
+            left: 140,
+            top: 120,
+            right: 340,
+            bottom: 220,
+        };
+        SendMessageW(
+            owner,
+            WM_MOVING,
+            Some(WPARAM(0)),
+            Some(LPARAM(&proposed as *const RECT as isize)),
+        );
+        for window in [strip, edge] {
+            let mut rect = RECT::default();
+            GetWindowRect(window, &mut rect).unwrap();
+            assert_eq!((rect.left, rect.top), (140, 120));
         }
     }
 }

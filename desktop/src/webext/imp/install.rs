@@ -189,7 +189,7 @@ async fn review(
         if enabled >= zephium_core::extensions::WINDOWS_RUNNING_EXTENSIONS
             && !enabled_ids.contains(&review.id)
         {
-            review.warnings.push("Windows can run eight extensions at once across all profiles. This extension will wait until you disable or remove another running extension.".into());
+            review.warnings.push("Windows has a limit on how many extensions can run at once across all profiles. This extension will wait until you disable or remove another running extension.".into());
         }
         review
     };

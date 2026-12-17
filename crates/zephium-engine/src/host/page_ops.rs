@@ -59,6 +59,20 @@ impl EngineHost {
     /// `EngineEvent::HistoryEntries`. A list that cannot be read is reported
     /// empty, so the caller's request never hangs.
     pub(crate) fn history_entries(&self, id: ItemId, request: HistoryRequestId) {
+        #[cfg(target_os = "windows")]
+        if let Some(state) = self.windows_restored.get(&id) {
+            if let Some(view) = self.views.get(&id) {
+                view.event_permit.emit(
+                    &self.sink,
+                    EngineEvent::HistoryEntries {
+                        id,
+                        request,
+                        entries: HistoryEntries::from_session(&state.entries, state.current),
+                    },
+                );
+            }
+            return;
+        }
         let Some(view) = self.views.get(&id) else {
             return;
         };
@@ -92,7 +106,14 @@ impl EngineHost {
         }
     }
 
-    pub(crate) fn go_to_history_entry(&self, id: ItemId, offset: i32, url: &str) {
+    pub(crate) fn go_to_history_entry(&mut self, id: ItemId, offset: i32, url: &str) {
+        #[cfg(target_os = "windows")]
+        if self.windows_restored.contains_key(&id) {
+            // The carried list is the user's history; never fall back to the
+            // recreated view's bootstrap-only native entries.
+            self.windows_history_jump(id, offset, url);
+            return;
+        }
         if let Some(view) = self.views.get(&id) {
             view.navigation.release_auth_cleanup();
             if !crate::platform::imp::go_to_history_entry(view, offset, url) {

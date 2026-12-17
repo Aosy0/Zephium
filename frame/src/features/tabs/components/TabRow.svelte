@@ -19,6 +19,7 @@
 
   let {
     cascade = 0,
+    virtualRow,
     tab,
     active,
     grouped = false,
@@ -38,6 +39,8 @@
   }: {
     /** This row's place in the launch cascade. */
     cascade?: number;
+    /** This row's place in the virtual list, set only for a pinned active row. */
+    virtualRow?: number;
     tab: TabView;
     active: boolean;
     grouped?: boolean;
@@ -75,11 +78,13 @@
   data-zephium-projection-revision={tab.projection_revision}
   data-audio-host
   class={["browse-tab", grouped && "browse-tab-grouped", className]}
+  class:virtual-pin={virtualRow !== undefined}
   data-selected={active}
   data-multi-selected={selected || undefined}
   data-split-candidate={splitCandidate}
   data-cascade={cascade < CASCADE_ROWS || undefined}
   style:--cascade={cascade}
+  style:--virtual-row={virtualRow}
 >
   <button
     type="button"
@@ -162,6 +167,14 @@
 
   .browse-tab-grouped {
     border-radius: 0;
+  }
+
+  /* The virtual list keeps the active row in the DOM at its real position,
+     even when the window of rendered rows is elsewhere. */
+  .browse-tab.virtual-pin {
+    position: absolute;
+    inset-inline: 0;
+    top: calc(var(--virtual-row) * (var(--row-sidebar) + var(--sidebar-row-gap)));
   }
 
   .browse-tab:not([data-selected="true"]):hover {

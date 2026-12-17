@@ -30,9 +30,11 @@ mod certificates;
 mod content_filter;
 mod find;
 mod leftover_processes;
+pub(crate) mod middle_click;
 pub use leftover_processes::{
     browser_process_record, generation_report_lines, WindowsLeftoverProcesses,
 };
+pub use middle_click::{record_middle_click, watch_middle_clicks};
 mod http_auth;
 pub(crate) use certificates::clear_certificate_decisions;
 pub(crate) use find::{find, FindReport, FindSession};
@@ -2476,15 +2478,6 @@ pub fn query_document_activity(view: &wry::WebView, done: impl FnOnce(bool) + 's
 
 mod replay;
 pub(crate) use replay::RequestWitness;
-
-pub(crate) fn discard_history_allows(view: &wry::WebView, owned_blank: bool) -> bool {
-    let core = view.webview();
-    let mut back = windows_core::BOOL::default();
-    let mut forward = windows_core::BOOL::default();
-    (unsafe { core.CanGoBack(&mut back).is_ok() && core.CanGoForward(&mut forward).is_ok() })
-        && !forward.as_bool()
-        && (!back.as_bool() || owned_blank)
-}
 
 #[cfg(test)]
 mod process_exit_tests {

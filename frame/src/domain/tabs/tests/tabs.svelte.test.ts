@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ItemsState, TabView } from "$shared/ipc/bindings";
+import type { ActiveTabState, ItemsState, TabView } from "$shared/ipc/bindings";
 import { spaceFixture } from "$shared/testing/fixtures";
 
 const harness = vi.hoisted(() => {
@@ -7,10 +7,11 @@ const harness = vi.hoisted(() => {
   const listeners: {
     restore?: (event: { payload: ItemsState }) => void;
     items?: (event: { payload: ItemsState }) => void;
+    active?: (event: { payload: ActiveTabState }) => void;
     tab?: (event: { payload: TabView }) => void;
     presentation?: (event: { payload: { tab: TabView; active: string | null } }) => void;
   } = {};
-  const stops = [vi.fn(), vi.fn(), vi.fn(), vi.fn()];
+  const stops = [vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn()];
 
   return {
     order,
@@ -54,6 +55,13 @@ vi.mock("$shared/ipc/native-events", () => ({
         return Promise.resolve(harness.stops[0]);
       }),
     },
+    activeTabChanged: {
+      listen: vi.fn((listener: (event: { payload: ActiveTabState }) => void) => {
+        harness.order.push("active");
+        harness.listeners.active = listener;
+        return Promise.resolve(harness.stops[4]);
+      }),
+    },
     tabChanged: {
       listen: vi.fn((listener: (event: { payload: TabView }) => void) => {
         harness.order.push("tab");
@@ -90,6 +98,7 @@ function tab(id: string, value: number, title = `Tab ${id}`): TabView {
     projection_revision: revision(value),
     title,
     url: `https://${id}.example/`,
+    content: "web" as const,
     loading: false,
     can_go_back: false,
     can_go_forward: false,
@@ -102,6 +111,7 @@ describe("Svelte tab state lifecycle", () => {
     vi.resetModules();
     harness.order.length = 0;
     delete harness.listeners.items;
+    delete harness.listeners.active;
     delete harness.listeners.tab;
     delete harness.listeners.presentation;
     harness.flushSync.mockClear();
@@ -115,14 +125,49 @@ describe("Svelte tab state lifecycle", () => {
     const second = state.init();
 
     expect(first).toBe(second);
-    expect(harness.order).toEqual(["items", "tab", "restore", "presentation"]);
+    expect(harness.order).toEqual(["items", "active", "tab", "restore", "presentation"]);
 
     await first;
-    expect(harness.order).toEqual(["items", "tab", "restore", "presentation", "bootstrap"]);
+    expect(harness.order).toEqual([
+      "items",
+      "active",
+      "tab",
+      "restore",
+      "presentation",
+      "bootstrap",
+    ]);
 
     state.dispose();
     state.dispose();
-    expect(harness.stops.map((stop) => stop.mock.calls.length)).toEqual([1, 1, 1, 1]);
+    expect(harness.stops.map((stop) => stop.mock.calls.length)).toEqual([1, 1, 1, 1, 1]);
+  });
+
+  it("switches the active tab without replacing the tab list", async () => {
+    const state = await import("../tabs.svelte");
+    await state.init();
+
+    const first = tab("a", 1);
+    const second = tab("b", 1);
+    harness.listeners.items?.({
+      payload: {
+        projection_revision: revision(2),
+        profile: { id: "profile-a", name: "Personal", kind: "default" },
+        spaces: [spaceFixture("space-a", "Main")],
+        active_space_id: "space-a",
+        nodes: [],
+        tabs: [first, second],
+        active: "a",
+        split_group: null,
+      },
+    });
+    const list = state.tabs();
+
+    harness.listeners.active?.({ payload: { projection_revision: revision(3), active: "b" } });
+
+    expect(state.activeId()).toBe("b");
+    expect(state.activeTab()).toBe(second);
+    expect(state.tabs()).toBe(list);
+    state.dispose();
   });
 
   it("offers no close on the window's one empty new tab", async () => {
@@ -172,6 +217,50 @@ describe("Svelte tab state lifecycle", () => {
     state.dispose();
   });
 
+  it("enables releasing loaded background tabs from the active tab's menu", async () => {
+    const state = await import("../tabs.svelte");
+    const { commands } = await import("$shared/ipc/bindings");
+    await state.init();
+    const menu = vi.mocked(commands.tabMenuPopup);
+    menu.mockClear();
+    const snapshot = (value: number, tabs: TabView[]): ItemsState => ({
+      projection_revision: revision(value),
+      profile: { id: "profile-a", name: "Personal", kind: "default" },
+      spaces: [spaceFixture("space-a", "Main")],
+      active_space_id: "space-a",
+      nodes: [],
+      tabs,
+      active: "a",
+      split_group: null,
+    });
+    const active = tab("a", 2);
+    const background = tab("b", 2);
+
+    harness.listeners.items?.({ payload: snapshot(2, [active, background]) });
+    state.openTabMenu(active.id, 10, 20);
+    expect(menu).toHaveBeenLastCalledWith(
+      active.id,
+      10,
+      20,
+      expect.objectContaining({ can_discard: true }),
+    );
+
+    const sleeping = {
+      ...background,
+      projection_revision: revision(3),
+      availability: { state: "sleeping" as const },
+    };
+    harness.listeners.items?.({ payload: snapshot(3, [active, sleeping]) });
+    state.openTabMenu(active.id, 10, 20);
+    expect(menu).toHaveBeenLastCalledWith(
+      active.id,
+      10,
+      20,
+      expect.objectContaining({ can_discard: false }),
+    );
+    state.dispose();
+  });
+
   it("publishes presentation state inside the synchronous Svelte flush", async () => {
     const state = await import("../tabs.svelte");
     await state.init();
@@ -208,6 +297,59 @@ describe("Svelte tab state lifecycle", () => {
     expect(state.tabs()[0]).toBe(presented);
     expect(state.activeId()).toBeNull();
 
+    state.dispose();
+  });
+
+  it("offers a split only where native would take one", async () => {
+    const state = await import("../tabs.svelte");
+    await state.init();
+    const internal = (id: string, value: number) => ({
+      ...tab(id, value),
+      url: null,
+      content: "settings" as const,
+    });
+    const snapshot = (
+      value: number,
+      tabs: TabView[],
+      active: string | null,
+      split: ItemsState["split_group"] = null,
+    ): ItemsState => ({
+      projection_revision: revision(value),
+      profile: { id: "profile-a", name: "Personal", kind: "default" },
+      spaces: [spaceFixture("space-a", "Main")],
+      active_space_id: "space-a",
+      nodes: [],
+      tabs,
+      active,
+      split_group: split,
+    });
+
+    harness.listeners.items?.({ payload: snapshot(2, [tab("a", 2), tab("b", 2)], "a") });
+    expect(state.canSplitWith("b")).toBe(true);
+    expect(state.canSplitActive()).toBe(true);
+
+    // An internal page is not a browser pane, whichever side it is on.
+    harness.listeners.items?.({ payload: snapshot(3, [internal("s", 3), tab("a", 3)], "s") });
+    expect(state.canSplitWith("a")).toBe(false);
+    expect(state.canSplitActive()).toBe(false);
+    harness.listeners.items?.({ payload: snapshot(4, [tab("a", 4), internal("s", 4)], "a") });
+    expect(state.canSplitWith("s")).toBe(false);
+
+    // A tab already in the split is not a second pane, and a full split has no room.
+    harness.listeners.items?.({
+      payload: snapshot(5, [tab("a", 5), tab("b", 5), tab("c", 5)], "a", { members: ["a", "b"] }),
+    });
+    expect(state.canSplitWith("b")).toBe(false);
+    expect(state.canSplitWith("c")).toBe(true);
+
+    const panes = Array.from({ length: 8 }, (_, index) => tab(`t${index}`, 6));
+    harness.listeners.items?.({
+      payload: snapshot(6, [...panes, tab("x", 6)], "t0", {
+        members: panes.map((pane) => pane.id),
+      }),
+    });
+    expect(state.canSplitWith("x")).toBe(false);
+    expect(state.canSplitActive()).toBe(false);
     state.dispose();
   });
 });

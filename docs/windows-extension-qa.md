@@ -125,8 +125,9 @@ extension admission budget is a QA limit, not a WebView2 limit.
 
 ## Limits
 
-Eight enabled extensions process-wide remains
-provisional. Dark Reader's per-site popup controls are not qualified. On-click
+The enabled-extension admission budget is provisional and set by
+WINDOWS_RUNNING_EXTENSIONS. Dark Reader's per-site popup controls are not
+qualified. On-click
 access, runtime permission UI, native messaging/desktop companions and MV2 are
 unavailable or unqualified. Work remains separate. Fixture passes do not
 establish compatibility with every store extension.
