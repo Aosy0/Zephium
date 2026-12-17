@@ -85,6 +85,10 @@ function world(count: number) {
       active = index;
       return snapshot();
     },
+    activeTo: (index: number) => {
+      active = index;
+      return { projection_revision: revision(++clock), active: list[index]!.id };
+    },
     title: (index: number) => {
       list[index] = {
         ...list[index]!,
@@ -166,7 +170,10 @@ test.skipIf(!counts.length).each(counts.length ? counts : [100])(
 
     // Build every sequence in the order it will be applied, so revisions and
     // object identities follow production emission.
-    const switches = Array.from({ length: samples }, (_, step) =>
+    const activeSwitches = Array.from({ length: samples }, (_, step) =>
+      model.activeTo((step + 1) % count),
+    );
+    const fullSwitches = Array.from({ length: samples }, (_, step) =>
       model.switchTo((step + 1) % count),
     );
     const titles = Array.from({ length: samples }, (_, step) => model.title(step % count));
@@ -184,7 +191,12 @@ test.skipIf(!counts.length).each(counts.length ? counts : [100])(
         void document.body.offsetHeight;
       });
 
-    const switchTimes = snapshot((step) => emitNativeEvent("itemsChanged", switches[step]!));
+    const switchTimes = snapshot((step) =>
+      emitNativeEvent("activeTabChanged", activeSwitches[step]!),
+    );
+    const fullSwitchTimes = snapshot((step) =>
+      emitNativeEvent("itemsChanged", fullSwitches[step]!),
+    );
     const titleTimes = snapshot((step) => emitNativeEvent("itemsChanged", titles[step]!));
     const unchangedTimes = snapshot((step) => emitNativeEvent("itemsChanged", unchanged[step]!));
     const deltaTimes = snapshot((step) => emitNativeEvent("tabChanged", deltas[step]!));
@@ -194,7 +206,7 @@ test.skipIf(!counts.length).each(counts.length ? counts : [100])(
     const frames: number[] = [];
     for (let step = 0; step < samples; step++) {
       const started = performance.now();
-      emitNativeEvent("itemsChanged", model.switchTo((step + 1) % count));
+      emitNativeEvent("activeTabChanged", model.activeTo((step + 1) % count));
       flushSync();
       await new Promise((done) => requestAnimationFrame(() => done(null)));
       frames.push(performance.now() - started);
@@ -236,6 +248,7 @@ test.skipIf(!counts.length).each(counts.length ? counts : [100])(
         mountMs,
         wire: summarize(wire),
         switch: summarize(switchTimes),
+        fullSnapshotSwitch: summarize(fullSwitchTimes),
         switchFrame: summarize(frames),
         title: summarize(titleTimes),
         unchanged: summarize(unchangedTimes),

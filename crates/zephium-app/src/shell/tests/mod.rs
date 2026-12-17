@@ -2325,6 +2325,7 @@ fn apply_projection(view: &mut ItemsState, p: Projection) {
     match p {
         Projection::WorkChanged(_) | Projection::WorkEnvironmentChanged(_) => {}
         Projection::Items(s) => *view = s,
+        Projection::ActiveTab(s) => view.active = s.active,
         Projection::Tab(t) => {
             if let Some(slot) = view.tabs.iter_mut().find(|x| x.id == t.id) {
                 *slot = t;

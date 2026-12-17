@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ItemsState, TabView } from "$shared/ipc/bindings";
+import type { ActiveTabState, ItemsState, TabView } from "$shared/ipc/bindings";
 import { spaceFixture } from "$shared/testing/fixtures";
 
 const harness = vi.hoisted(() => {
@@ -7,10 +7,11 @@ const harness = vi.hoisted(() => {
   const listeners: {
     restore?: (event: { payload: ItemsState }) => void;
     items?: (event: { payload: ItemsState }) => void;
+    active?: (event: { payload: ActiveTabState }) => void;
     tab?: (event: { payload: TabView }) => void;
     presentation?: (event: { payload: { tab: TabView; active: string | null } }) => void;
   } = {};
-  const stops = [vi.fn(), vi.fn(), vi.fn(), vi.fn()];
+  const stops = [vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn()];
 
   return {
     order,
@@ -52,6 +53,13 @@ vi.mock("$shared/ipc/native-events", () => ({
         harness.order.push("items");
         harness.listeners.items = listener;
         return Promise.resolve(harness.stops[0]);
+      }),
+    },
+    activeTabChanged: {
+      listen: vi.fn((listener: (event: { payload: ActiveTabState }) => void) => {
+        harness.order.push("active");
+        harness.listeners.active = listener;
+        return Promise.resolve(harness.stops[4]);
       }),
     },
     tabChanged: {
@@ -102,6 +110,7 @@ describe("Svelte tab state lifecycle", () => {
     vi.resetModules();
     harness.order.length = 0;
     delete harness.listeners.items;
+    delete harness.listeners.active;
     delete harness.listeners.tab;
     delete harness.listeners.presentation;
     harness.flushSync.mockClear();
@@ -115,14 +124,49 @@ describe("Svelte tab state lifecycle", () => {
     const second = state.init();
 
     expect(first).toBe(second);
-    expect(harness.order).toEqual(["items", "tab", "restore", "presentation"]);
+    expect(harness.order).toEqual(["items", "active", "tab", "restore", "presentation"]);
 
     await first;
-    expect(harness.order).toEqual(["items", "tab", "restore", "presentation", "bootstrap"]);
+    expect(harness.order).toEqual([
+      "items",
+      "active",
+      "tab",
+      "restore",
+      "presentation",
+      "bootstrap",
+    ]);
 
     state.dispose();
     state.dispose();
-    expect(harness.stops.map((stop) => stop.mock.calls.length)).toEqual([1, 1, 1, 1]);
+    expect(harness.stops.map((stop) => stop.mock.calls.length)).toEqual([1, 1, 1, 1, 1]);
+  });
+
+  it("switches the active tab without replacing the tab list", async () => {
+    const state = await import("../tabs.svelte");
+    await state.init();
+
+    const first = tab("a", 1);
+    const second = tab("b", 1);
+    harness.listeners.items?.({
+      payload: {
+        projection_revision: revision(2),
+        profile: { id: "profile-a", name: "Personal", kind: "default" },
+        spaces: [spaceFixture("space-a", "Main")],
+        active_space_id: "space-a",
+        nodes: [],
+        tabs: [first, second],
+        active: "a",
+        split_group: null,
+      },
+    });
+    const list = state.tabs();
+
+    harness.listeners.active?.({ payload: { projection_revision: revision(3), active: "b" } });
+
+    expect(state.activeId()).toBe("b");
+    expect(state.activeTab()).toBe(second);
+    expect(state.tabs()).toBe(list);
+    state.dispose();
   });
 
   it("offers no close on the window's one empty new tab", async () => {

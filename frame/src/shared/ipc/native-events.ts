@@ -22,6 +22,7 @@ import type {
   FindResultView,
   ImportJobView,
   ItemsChanged,
+  ActiveTabState,
   KeymapChanged,
   MiniView,
   LayoutChanged,
@@ -78,6 +79,7 @@ export const nativeEventNames = {
   resourceCloseCancelled: "zephium:resource-close-cancelled",
   browserCredentialCapabilityChanged: "zephium:browser-credential-capability",
   itemsChanged: "zephium:items",
+  activeTabChanged: "zephium:active-tab",
   tabChanged: "zephium:tab",
   extensionActionsChanged: "zephium:extension-actions",
   extensionActionFailed: "zephium:extension-action-failed",
@@ -132,6 +134,7 @@ export const events = {
     nativeEventNames.browserCredentialCapabilityChanged,
   ),
   itemsChanged: scopedEvent<ItemsChanged>(nativeEventNames.itemsChanged),
+  activeTabChanged: scopedEvent<ActiveTabState>(nativeEventNames.activeTabChanged),
   tabChanged: scopedEvent<TabChanged>(nativeEventNames.tabChanged),
   extensionActionsChanged: scopedEvent<ExtensionActionsChanged>(
     nativeEventNames.extensionActionsChanged,

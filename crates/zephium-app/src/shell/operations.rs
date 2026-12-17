@@ -609,7 +609,16 @@ impl Shell {
             return operation_result(OperationOutcome::NoOp, OperationReason::StateUnchanged);
         }
         let effects = self.focus_tab(id);
-        let native = self.commit(effects);
+        let own_view_only = effects.iter().all(
+            |effect| matches!(effect, Effect::CreateView { id: created, .. } if *created == id),
+        );
+        let native = if effects.is_empty() && active != Some(id) {
+            self.commit_active_tab()
+        } else if own_view_only {
+            self.commit_activated_tab(id, effects)
+        } else {
+            self.commit(effects)
+        };
         if discard_closing {
             operation_result(
                 OperationOutcome::Deferred,

@@ -9,6 +9,7 @@
     splitting,
     closable = true,
     motionKey,
+    virtualRow,
     class: className = "",
     onSelect,
     onClose,
@@ -24,6 +25,8 @@
     splitting: boolean;
     closable?: boolean;
     motionKey?: string;
+    /** This group's place in the virtual list, set only when pinned as active. */
+    virtualRow?: number;
     class?: string;
     onSelect: (id: string, event: MouseEvent) => void;
     onClose: (id: string) => void;
@@ -47,8 +50,10 @@
     "overflow-hidden rounded-row transition-[box-shadow] duration-[var(--motion-fast)]",
     className,
   ]}
+  class:virtual-pin={virtualRow !== undefined}
   class:bg-fill={!holdsActive}
   class:shadow-raised={holdsActive}
+  style:--virtual-row={virtualRow}
 >
   <ul class="grid grid-cols-2" role="list" aria-label="Split group">
     {#each tabs as tab, index (tab.id)}
@@ -72,3 +77,11 @@
     {/each}
   </ul>
 </li>
+
+<style>
+  .virtual-pin {
+    position: absolute;
+    inset-inline: 0;
+    top: calc(var(--virtual-row) * (var(--row-sidebar) + var(--sidebar-row-gap)));
+  }
+</style>

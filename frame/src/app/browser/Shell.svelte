@@ -320,16 +320,21 @@
   let tree = $derived(sidebarTree(tabs.sidebarNodes(), tabs.tabs()));
   let keptBeside = $derived(tree.favorites.slice(0, beside));
   let keptAbove = $derived(tree.favorites.slice(beside));
+  let activeTab = $derived(tabs.activeTab());
   // The rail shows one flat list. Folders and split grouping are shapes that
   // need labels, so they stay in the expanded body.
-  let railTabs = $derived(
-    tabs.tabs().filter((tab) => !railEssentials.some((essential) => essential.id === tab.id)),
-  );
   let railEssentials = $derived(
     tree.favorites.flatMap((entry) => (entry.kind === "tab" ? [entry.tab] : [])),
   );
+  let railEssentialIds = $derived(new Set(railEssentials.map((tab) => tab.id)));
+  let railTabs = $derived(tabs.tabs().filter((tab) => !railEssentialIds.has(tab.id)));
   // Beside a tool the rail keeps only the current tab; the switcher holds the rest.
-  let railCurrent = $derived(railTabs.filter((tab) => tab.id === tabs.activeId()));
+  let railCurrent = $derived.by(() => {
+    const active = tabs.activeId();
+    return activeTab !== undefined && activeTab.id === active && !railEssentialIds.has(active)
+      ? [activeTab]
+      : [];
+  });
   const openSwitcher = () => void commands.tabSwitcherOpen().catch(() => false);
   let railClosable = $derived(
     new Set(tree.today.flatMap((entry) => (entry.kind === "tab" ? [entry.tab.id] : []))),
@@ -665,8 +670,8 @@
           >
         </div>
       </main>
-    {:else if (tabs.activeTab()?.availability?.state === "waiting_for_capacity" || tabs.activeTab()?.availability?.state === "blocked_by_capacity") && browserPage.currentPage() === null}
-      {@const capacityTab = tabs.activeTab()}
+    {:else if (activeTab?.availability?.state === "waiting_for_capacity" || activeTab?.availability?.state === "blocked_by_capacity") && browserPage.currentPage() === null}
+      {@const capacityTab = activeTab}
       <main class="internal-stage">
         {#if capacityTab}<LazyView
             loader={loadTabCapacityState}
@@ -676,8 +681,8 @@
             >{#snippet children(View)}<View tab={capacityTab} />{/snippet}</LazyView
           >{/if}
       </main>
-    {:else if tabs.activeTab() && failedPane(tabs.activeTab()!) && browserPage.currentPage() === null}
-      {@const failedTab = tabs.activeTab()}
+    {:else if activeTab && failedPane(activeTab) && browserPage.currentPage() === null}
+      {@const failedTab = activeTab}
       {@const failure = failedTab?.failure}
       <!-- A page that could not be shown: the pane says why instead of staying blank. -->
       <main class="min-w-0 flex-1 ps-2">

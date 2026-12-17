@@ -241,6 +241,7 @@ const APPEARANCE_LIGHT: u8 = 1;
 const APPEARANCE_DARK: u8 = 2;
 
 const EVENT_ITEMS: &str = "zephium:items";
+const EVENT_ACTIVE_TAB: &str = "zephium:active-tab";
 const EVENT_TAB: &str = "zephium:tab";
 const EVENT_FAVICONS: &str = "zephium:favicons";
 const EVENT_EXTENSION_ACTIONS: &str = "zephium:extension-actions";
@@ -1769,6 +1770,9 @@ struct ResourceChanged {
 struct ItemsChanged(zephium_ipc::ItemsState);
 
 #[derive(Clone, Debug, Serialize, Deserialize, specta::Type, Event)]
+struct ActiveTabChanged(zephium_ipc::ActiveTabState);
+
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type, Event)]
 struct TabChanged(zephium_ipc::TabView);
 
 #[derive(Clone, Debug, Serialize, Deserialize, specta::Type, Event)]
@@ -2262,6 +2266,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             swipe::SwipeScroll,
             account::AccountChanged,
             ItemsChanged,
+            ActiveTabChanged,
             FaviconsChanged,
             ResourceChanged,
             notes::NotesChanged,
@@ -7741,6 +7746,9 @@ fn finish_browser_setup(
             page_assist::observe_items(&state);
             emit_to_privileged(&emit_handle, MAIN_LABEL, EVENT_ITEMS, &state)
         }
+        Projection::ActiveTab(state) => {
+            emit_to_privileged(&emit_handle, MAIN_LABEL, EVENT_ACTIVE_TAB, &state)
+        }
         Projection::Tab(tab) => {
             #[cfg(feature = "adblock-qa")]
             blocker_bench::tab(&tab);
@@ -10398,7 +10406,14 @@ mod tests {
         assert!(row.contains("data-zephium-tab-id={tab.id}"));
         assert!(row.contains(r#"data-zephium-tab-url={tab.url ?? ""}"#));
         assert!(row.contains("data-zephium-projection-revision={tab.projection_revision}"));
-        assert!(list.contains("{#each displayUnits as unit, index (unit.key)}"));
+        assert!(list.contains("{#each renderedUnits as { unit, index } (unit.key)}"));
+        // A virtual window must never pull the active row out of the DOM: the
+        // presentation barrier looks the active row up synchronously.
+        assert!(list.contains("virtualRow={virtualPosition}"));
+        assert!(list.contains("visibleUnits[pinnedPosition]!"));
+        assert!(list
+            .contains("activeVisibleIndex < virtual.start || activeVisibleIndex >= virtual.end"));
+        assert!(row.contains("class:virtual-pin={virtualRow !== undefined}"));
         assert!(list.contains("<SplitGroupRow"));
         assert!(split_group.contains("<TabRow"));
         for sentinel in [

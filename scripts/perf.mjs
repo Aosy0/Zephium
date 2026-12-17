@@ -7,19 +7,34 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const args = new Map(
-  process.argv.slice(2).map((arg) => {
-    const [key, value = "true"] = arg.replace(/^--/, "").split("=");
-    return [key, value];
-  }),
-);
-const counts = args.get("counts") ?? "100,300,1000,1700";
-const label = args.get("label") ?? "latest";
-const rustProfile = args.get("rust-profile") ?? "release";
+const { values: args } = parseArgs({
+  options: {
+    counts: { type: "string" },
+    label: { type: "string" },
+    "rust-profile": { type: "string" },
+    "no-ui": { type: "boolean" },
+    "no-rust": { type: "boolean" },
+  },
+});
+const counts = args.counts ?? "100,300,1000,1700";
+const label = args.label ?? "latest";
+const rustProfile =
+  args["rust-profile"] ?? (process.platform === "win32" ? "debug" : "release");
 const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
-const cargo = process.env.CARGO ?? (process.platform === "win32" ? "cargo.exe" : "cargo");
+const cargo = process.env.CARGO ?? resolveCargo();
+
+function resolveCargo() {
+  if (process.platform !== "win32") return "cargo";
+  const which = spawnSync("rustup.exe", ["which", "cargo"], {
+    encoding: "utf8",
+  });
+  return which.status === 0 && which.stdout.trim()
+    ? which.stdout.trim()
+    : "cargo.exe";
+}
 
 const records = [];
 let failed = false;
@@ -43,7 +58,7 @@ function run(label, command, commandArgs, options = {}) {
     cwd: root,
     env: { ...process.env, ...options.env },
     encoding: "utf8",
-    shell: process.platform === "win32",
+    shell: options.shell ?? process.platform === "win32",
     maxBuffer: 64 * 1024 * 1024,
     timeout: options.timeout ?? 30 * 60 * 1000,
   });
@@ -54,7 +69,7 @@ function run(label, command, commandArgs, options = {}) {
   return `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
 }
 
-if (!args.has("no-ui")) {
+if (!args["no-ui"]) {
   const output = run(
     `browser chrome (${counts} tabs)`,
     pnpm,
@@ -73,7 +88,7 @@ if (!args.has("no-ui")) {
   collect(output, /zephium-perf-shell\s+(\{.*\})/);
 }
 
-if (!args.has("no-rust")) {
+if (!args["no-rust"]) {
   const profileArgs = rustProfile === "release" ? ["--release"] : [];
   const output = run(
     `Rust shell (${rustProfile})`,
@@ -90,6 +105,7 @@ if (!args.has("no-rust")) {
       "--nocapture",
       "--test-threads=1",
     ],
+    { shell: false },
   );
   collect(output, /zephium-perf-rust\s+(\{.*\})/);
 }

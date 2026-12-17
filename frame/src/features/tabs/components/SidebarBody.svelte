@@ -142,6 +142,7 @@
         {...backgroundClick}
       >
         <TabList
+          {scroller}
           {selection}
           {rangeOrder}
           onVisibleOrder={(order) => (pinnedOrder = order)}
@@ -159,6 +160,7 @@
         {/if}
 
         <TabList
+          {scroller}
           {selection}
           {rangeOrder}
           onVisibleOrder={(order) => (todayOrder = order)}

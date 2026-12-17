@@ -201,6 +201,46 @@ impl Shell {
         }
     }
 
+    /// Publishes an already-projected tab becoming active without rebuilding
+    /// the whole sidebar snapshot. Returns false when a full snapshot is still
+    /// required (cold chrome, another profile/space, or an unknown tab).
+    pub(super) fn project_active_tab(&self) -> bool {
+        let Some(window) = self.windows.focused() else {
+            return false;
+        };
+        let Ok(mut last) = self.presentation.last_items.try_borrow_mut() else {
+            return false;
+        };
+        let Some(offered) = last.as_mut() else {
+            return false;
+        };
+        if offered
+            .profile
+            .as_ref()
+            .is_none_or(|profile| profile.id != window.profile.to_string())
+            || offered.active_space_id.as_deref() != Some(window.space.to_string().as_str())
+        {
+            return false;
+        }
+        let active = window.active.map(|id| id.to_string());
+        if active
+            .as_ref()
+            .is_some_and(|id| !offered.tabs.iter().any(|tab| &tab.id == id))
+        {
+            return false;
+        }
+        if offered.active == active {
+            return true;
+        }
+        offered.active = active.clone();
+        drop(last);
+        (self.emit)(Projection::ActiveTab(zephium_ipc::ActiveTabState {
+            projection_revision: format!("{:032x}", self.next_projection_revision()),
+            active,
+        }));
+        true
+    }
+
     /// Every committed action used to resend the whole sidebar, though many
     /// change nothing in it. Only the revision differs between equal
     /// snapshots; a tab's own changes in between arrived as its deltas, and
@@ -456,7 +496,8 @@ impl Shell {
         tab: &TabState,
         profile: Option<ProfileId>,
     ) -> TabView {
-        let mut view = self.presentation_tab_view(id, tab, self.tab_icon(id, tab, profile));
+        let mut view =
+            self.presentation_tab_view_unversioned(id, tab, self.tab_icon(id, tab, profile));
         if self
             .presentation
             .deferred_first_content_layout
@@ -479,18 +520,16 @@ impl Shell {
 
     /// Keeps the revision of a tab whose view did not change since it was
     /// last offered; a changed view keeps its new revision and is remembered.
-    fn stable_revision(&self, id: ItemId, view: TabView) -> TabView {
+    fn stable_revision(&self, id: ItemId, mut view: TabView) -> TabView {
         if let Ok(views) = self.presentation.last_tab_views.try_borrow() {
             if let Some(previous) = views.get(&id) {
-                let unchanged = TabView {
-                    projection_revision: previous.projection_revision.clone(),
-                    ..view.clone()
-                };
-                if unchanged == *previous {
-                    return unchanged;
+                view.projection_revision = previous.projection_revision.clone();
+                if view == *previous {
+                    return view;
                 }
             }
         }
+        view.projection_revision = format!("{:032x}", self.next_projection_revision());
         self.remember_tab_view(id, &view);
         view
     }
@@ -507,7 +546,18 @@ impl Shell {
         tab: &TabState,
         icon: Option<zephium_ipc::IconRef>,
     ) -> TabView {
-        let mut view = tab_view(id, tab, icon, self.next_projection_revision());
+        let mut view = self.presentation_tab_view_unversioned(id, tab, icon);
+        view.projection_revision = format!("{:032x}", self.next_projection_revision());
+        view
+    }
+
+    fn presentation_tab_view_unversioned(
+        &self,
+        id: ItemId,
+        tab: &TabState,
+        icon: Option<zephium_ipc::IconRef>,
+    ) -> TabView {
+        let mut view = tab_view(id, tab, icon);
         view.zoom = self.zoom_view(id, tab);
         view.audio = (tab.audio.muted || tab.audio.shown()).then(|| zephium_ipc::TabAudioView {
             muted: tab.audio.muted,
@@ -724,15 +774,11 @@ fn failed_pane_title(tab: &TabState) -> Option<String> {
         .flatten()
 }
 
-fn tab_view(
-    id: ItemId,
-    tab: &TabState,
-    icon: Option<zephium_ipc::IconRef>,
-    revision: u128,
-) -> TabView {
+fn tab_view(id: ItemId, tab: &TabState, icon: Option<zephium_ipc::IconRef>) -> TabView {
     TabView {
         id: id.to_string(),
-        projection_revision: format!("{revision:032x}"),
+        // `stable_revision` stamps a revision only when the view changed.
+        projection_revision: String::new(),
         title: failed_pane_title(tab).unwrap_or_else(|| tab.title.clone()),
         url: tab.url.as_ref().map(ToString::to_string),
         content: match tab.content {

@@ -661,6 +661,14 @@ pub struct ItemsState {
     pub split_group: Option<SplitGroupView>,
 }
 
+/// The focused window's active tab alone. Switching between already-projected
+/// tabs needs no full snapshot.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ActiveTabState {
+    pub projection_revision: String,
+    pub active: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
 #[serde(tag = "type")]
 pub enum SearchAction {
@@ -1829,6 +1837,7 @@ pub enum Projection {
         state: Option<TabSwitcherState>,
     },
     Items(ItemsState),
+    ActiveTab(ActiveTabState),
     Tab(TabView),
     Favicons(FaviconsView),
     ExtensionActions(ExtensionActionsView),

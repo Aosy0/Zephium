@@ -729,6 +729,7 @@ export const commands = {
 
 /** Events */
 export const events = {
+	activeTabChanged: makeEvent<ActiveTabChanged>("active-tab-changed"),
 	blockerStatusChanged: makeEvent<BlockerStatusChanged>("blocker-status-changed"),
 	browserCredentialCapabilityChanged: makeEvent<BrowserCredentialCapabilityChanged>("browser-credential-capability-changed"),
 	downloadsChanged: makeEvent<DownloadsChanged>("downloads-changed"),
@@ -1032,6 +1033,17 @@ export type AccountV1 = {
 	notice: AccountNoticeV1 | null,
 	/**  Hosted calls whose charge was not confirmed when they ended. */
 	unsettled: AccountRequestV1[],
+};
+
+export type ActiveTabChanged = ActiveTabState;
+
+/**
+ *  The focused window's active tab alone. Switching between already-projected
+ *  tabs needs no full snapshot.
+ */
+export type ActiveTabState = {
+	projection_revision: string,
+	active: string | null,
 };
 
 /**

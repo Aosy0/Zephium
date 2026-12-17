@@ -9,17 +9,22 @@ import { TabProjectionModel } from "./tabs-model";
 
 const model = new TabProjectionModel();
 let state = $state.raw<ItemsState>(model.value);
+// Active tab is its own signal: switching tabs must not invalidate every
+// consumer of the sidebar snapshot.
+let active = $state.raw<string | null>(model.value.active);
 
 export const tabs = () => state.tabs;
-export const activeId = () => state.active;
+export const activeId = () => active;
 export const splitGroup = () => state.split_group;
 export const profile = () => state.profile;
 export const spaces = () => state.spaces;
 export const activeSpaceId = () => state.active_space_id;
 export const activeSpace = () => state.spaces.find((space) => space.id === state.active_space_id);
 export const sidebarNodes = () => state.nodes;
-export const activeTab = (): TabView | undefined =>
-  state.tabs.find((tab) => tab.id === state.active);
+export const activeTab = (): TabView | undefined => {
+  const id = active;
+  return state.tabs.find((tab) => tab.id === id);
+};
 
 type Unlisten = () => void;
 
@@ -29,7 +34,13 @@ let initializing: Promise<void> | null = null;
 let unlisten: Unlisten | null = null;
 
 function publishModelState() {
-  state = model.value;
+  const next = model.value;
+  if (next.tabs !== state.tabs) state = next;
+  if (next.active !== active) active = next.active;
+}
+
+function publishActive() {
+  if (model.value.active !== active) active = model.value.active;
 }
 
 async function initialize(generation: number) {
@@ -40,6 +51,10 @@ async function initialize(generation: number) {
     events.itemsChanged.listen((event) => {
       if (generation !== lifecycle) return;
       if (model.applySnapshot(event.payload)) publishModelState();
+    }),
+    events.activeTabChanged.listen((event) => {
+      if (generation !== lifecycle) return;
+      if (model.applyActive(event.payload)) publishActive();
     }),
     events.tabChanged.listen((event) => {
       if (generation !== lifecycle) return;
@@ -125,7 +140,7 @@ export const loneNewTab = (id: string) => {
 export const navigate = (id: string, input: string) => void commands.tabsNavigate(id, input);
 
 const onActive = (fn: (id: string) => void) => () => {
-  const id = state.active;
+  const id = active;
   if (id !== null) fn(id);
 };
 
@@ -149,7 +164,7 @@ export const renameProfile = (name: string) => settle(commands.profileRename(nam
 
 /** A tab pairs with the active one, so it must exist and not already be it. */
 export const canSplitWith = (id: string) =>
-  state.tabs.length > 1 && state.active !== null && state.active !== id;
+  state.tabs.length > 1 && active !== null && active !== id;
 
 /** A new tab has nothing to pair, so split stays unavailable until it loads. */
 export const canSplitActive = () => state.tabs.length > 1 && (activeTab()?.url ?? null) !== null;
@@ -175,7 +190,7 @@ function tabMenuContext(id: string, mediaOnly = false): TabMenuContext {
       tab?.content === "web" &&
       (tab?.url ?? null) !== null &&
       tab?.availability?.state !== "sleeping" &&
-      id !== state.active,
+      id !== active,
     essential: state.nodes.some((node) => tabOf(node) === id && node.section === "favorites"),
     others: open.some((candidate) => candidate !== id),
     below: at >= 0 && at < open.length - 1,

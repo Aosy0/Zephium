@@ -1,4 +1,4 @@
-import type { ItemsState, TabView } from "$shared/ipc/bindings";
+import type { ActiveTabState, ItemsState, TabView } from "$shared/ipc/bindings";
 
 export const ZERO_PROJECTION_REVISION = "00000000000000000000000000000000";
 
@@ -63,6 +63,15 @@ export class TabProjectionModel {
       return previous?.projection_revision === tab.projection_revision ? previous : tab;
     });
     this.#state = { ...candidate, tabs };
+    return true;
+  }
+
+  /** A focus change between tabs already present in the snapshot. */
+  applyActive({ projection_revision, active }: ActiveTabState): boolean {
+    if (projection_revision <= this.#appliedGlobalRevision) return false;
+    this.#appliedGlobalRevision = projection_revision;
+    if (this.#state.active === active) return false;
+    this.#state = { ...this.#state, active };
     return true;
   }
 
