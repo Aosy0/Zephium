@@ -100,6 +100,43 @@ fn manual_discard_releases_a_hidden_view_even_when_sleeping_is_off() {
 }
 
 #[test]
+fn manual_discard_retries_a_background_view_protected_by_an_automatic_refusal() {
+    let (mut shell, _, screen) = setup();
+    shell.residency.warm_view_limit = 1;
+    shell.residency.live_view_pressure_limit = 1;
+    shell.handle(Command::Bootstrap);
+    let candidate = active_id(&screen);
+    navigate_and_commit(&mut shell, candidate, "protected.example");
+    shell.handle(Command::Open);
+    let active = active_id(&screen);
+    navigate_and_commit(&mut shell, active, "foreground.example");
+    let (_, probe) = first_probing_discard(&shell);
+    shell.handle(Command::Engine(EngineEvent::DiscardSafety {
+        id: candidate,
+        probe,
+        can_discard: false,
+    }));
+    assert!(shell
+        .residency
+        .discard_protected_until
+        .contains_key(&candidate));
+    assert!(shell.residency.discard_probes.is_empty());
+
+    shell.handle(Command::TabAction {
+        id: active,
+        action: TabAction::Discard,
+    });
+    assert!(!shell
+        .residency
+        .discard_protected_until
+        .contains_key(&candidate));
+    let (id, probe) = first_probing_discard(&shell);
+    assert_eq!(id, candidate);
+    acknowledge_safe_discard(&mut shell, candidate, probe);
+    assert!(!shell.items.tab(candidate).unwrap().has_view());
+}
+
+#[test]
 fn manual_discard_releases_every_hidden_view_in_one_action() {
     let (mut shell, _, screen) = setup();
     shell.residency.warm_view_limit = 10;

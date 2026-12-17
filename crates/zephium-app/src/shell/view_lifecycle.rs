@@ -1086,6 +1086,9 @@ impl Shell {
         let mut waiting = false;
         for id in candidates {
             self.residency.manual_discard.insert(id);
+            // The user is explicitly asking to retry now; do not let an earlier
+            // automatic refusal's backoff turn the action into a silent no-op.
+            self.residency.discard_protected_until.remove(&id);
             waiting |= !self.residency.discard_probes.contains_key(&id);
         }
         if waiting {
