@@ -98,6 +98,7 @@ function tab(id: string, value: number, title = `Tab ${id}`): TabView {
     projection_revision: revision(value),
     title,
     url: `https://${id}.example/`,
+    content: "web" as const,
     loading: false,
     can_go_back: false,
     can_go_forward: false,
@@ -213,6 +214,50 @@ describe("Svelte tab state lifecycle", () => {
 
     expect(state.takeMenuTargetUrl()).toBe("https://b.example/");
     expect(state.takeMenuTargetUrl()).toBeNull();
+    state.dispose();
+  });
+
+  it("enables releasing loaded background tabs from the active tab's menu", async () => {
+    const state = await import("../tabs.svelte");
+    const { commands } = await import("$shared/ipc/bindings");
+    await state.init();
+    const menu = vi.mocked(commands.tabMenuPopup);
+    menu.mockClear();
+    const snapshot = (value: number, tabs: TabView[]): ItemsState => ({
+      projection_revision: revision(value),
+      profile: { id: "profile-a", name: "Personal", kind: "default" },
+      spaces: [spaceFixture("space-a", "Main")],
+      active_space_id: "space-a",
+      nodes: [],
+      tabs,
+      active: "a",
+      split_group: null,
+    });
+    const active = tab("a", 2);
+    const background = tab("b", 2);
+
+    harness.listeners.items?.({ payload: snapshot(2, [active, background]) });
+    state.openTabMenu(active.id, 10, 20);
+    expect(menu).toHaveBeenLastCalledWith(
+      active.id,
+      10,
+      20,
+      expect.objectContaining({ can_discard: true }),
+    );
+
+    const sleeping = {
+      ...background,
+      projection_revision: revision(3),
+      availability: { state: "sleeping" as const },
+    };
+    harness.listeners.items?.({ payload: snapshot(3, [active, sleeping]) });
+    state.openTabMenu(active.id, 10, 20);
+    expect(menu).toHaveBeenLastCalledWith(
+      active.id,
+      10,
+      20,
+      expect.objectContaining({ can_discard: false }),
+    );
     state.dispose();
   });
 

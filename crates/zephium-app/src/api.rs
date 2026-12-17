@@ -231,7 +231,8 @@ pub enum TabAction {
     CloseOthers,
     /// Closes the open tabs listed after this one.
     CloseBelow,
-    /// Releases the page's live view while keeping the tab; it reloads on return.
+    /// Releases every loaded background tab's live view while keeping the
+    /// tabs; they reload on return.
     Discard,
 }
 

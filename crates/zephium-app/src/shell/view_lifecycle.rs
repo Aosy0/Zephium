@@ -1062,18 +1062,33 @@ impl Shell {
     /// sleeping off only critical OS pressure, where the alternative is the
     /// OS killing renderers outright, may still discard. A page that keeps
     /// running is not asked: the probe would refuse it, and over and over.
-    /// Starts a user-requested release; the normal probe and safety policy
-    /// still decide whether the page can actually be discarded.
-    pub(super) fn request_discard(&mut self, id: ItemId) -> bool {
-        let discardable = self
+    /// Starts a user-requested release of every loaded background tab; the
+    /// normal probe and safety policy still decide whether each can actually
+    /// be discarded.
+    pub(super) fn request_background_discard(&mut self) -> bool {
+        let protected = self.discard_protected_leaves();
+        let candidates: Vec<ItemId> = self
             .items
-            .tab(id)
-            .is_some_and(|tab| tab.has_view() && !tab.loading && tab.url.is_some());
-        if !discardable || self.discard_protected_leaves().contains(&id) || self.keeps_running(id) {
+            .view_ids()
+            .into_iter()
+            .filter(|id| {
+                !protected.contains(id)
+                    && self
+                        .items
+                        .tab(*id)
+                        .is_some_and(|tab| tab.has_view() && !tab.loading && tab.url.is_some())
+                    && !self.keeps_running(*id)
+            })
+            .collect();
+        if candidates.is_empty() {
             return false;
         }
-        self.residency.manual_discard.insert(id);
-        if !self.residency.discard_probes.contains_key(&id) {
+        let mut waiting = false;
+        for id in candidates {
+            self.residency.manual_discard.insert(id);
+            waiting |= !self.residency.discard_probes.contains_key(&id);
+        }
+        if waiting {
             self.maintain_views();
         }
         true

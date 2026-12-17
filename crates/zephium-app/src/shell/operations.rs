@@ -177,7 +177,7 @@ impl Shell {
             TabAction::CloseOthers => self.operation_close_around(id, false),
             TabAction::CloseBelow => self.operation_close_around(id, true),
             TabAction::Discard => {
-                if self.request_discard(id) {
+                if self.request_background_discard() {
                     operation_result(
                         OperationOutcome::Deferred,
                         OperationReason::NativeWorkPending,
