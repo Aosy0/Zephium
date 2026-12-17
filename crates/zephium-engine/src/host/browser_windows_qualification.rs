@@ -611,3 +611,261 @@ fn native_resource_save_reaches_broker_only_for_current_foreground_menu() {
         assert_eq!(started.get(), expected);
     }
 }
+
+type PendingNativeTask = Box<dyn FnOnce() + Send>;
+
+fn engine_host<R: 'static>(f: impl FnOnce(&mut super::EngineHost) -> R + 'static) -> R {
+    let result = Rc::new(RefCell::new(None));
+    let out = result.clone();
+    assert!(super::dispatch::try_with(move |host| {
+        *out.borrow_mut() = Some(f(host));
+    }));
+    let value = result
+        .borrow_mut()
+        .take()
+        .expect("synchronous test host access");
+    value
+}
+
+fn pump_engine_host(tasks: &Mutex<std::collections::VecDeque<PendingNativeTask>>) {
+    loop {
+        let task = tasks.lock().unwrap().pop_front();
+        let Some(task) = task else {
+            break;
+        };
+        task();
+    }
+    unsafe {
+        let mut message = MSG::default();
+        while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+            let _ = TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        MsgWaitForMultipleObjectsEx(None, 20, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    }
+}
+
+fn wait_engine_host(
+    tasks: &Mutex<std::collections::VecDeque<PendingNativeTask>>,
+    condition: &mut dyn FnMut() -> bool,
+    seconds: u64,
+) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    while Instant::now() < deadline {
+        if condition() {
+            return true;
+        }
+        pump_engine_host(tasks);
+    }
+    condition()
+}
+
+#[test]
+#[ignore = "requires an interactive Windows desktop and installed WebView2; disposable native discard qualification"]
+fn native_engine_background_discard_probe() {
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+    }
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let stop_server = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop = stop_server.clone();
+    let server = std::thread::spawn(move || {
+        listener.set_nonblocking(true).unwrap();
+        let body = "<!doctype html><html><head><title>Discard probe fixture</title></head><body>clean</body></html>";
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        while !stop.load(std::sync::atomic::Ordering::Acquire) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let mut request = [0u8; 4096];
+                    let read = stream.read(&mut request).unwrap_or(0);
+                    println!(
+                        "SERVER_REQ {}",
+                        String::from_utf8_lossy(&request[..read])
+                            .lines()
+                            .next()
+                            .unwrap_or("")
+                    );
+                    let _ = stream.write_all(response.as_bytes());
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    let temp = tempfile::tempdir().unwrap();
+    let window = Host::new();
+    unsafe {
+        let _ = ShowWindow(window.0, SW_SHOWNOACTIVATE);
+    }
+    let tasks: Arc<Mutex<std::collections::VecDeque<PendingNativeTask>>> =
+        Arc::new(Mutex::new(std::collections::VecDeque::new()));
+    let dispatch_tasks = tasks.clone();
+    let dispatch: crate::MainThreadDispatch = Arc::new(move |task| {
+        dispatch_tasks.lock().unwrap().push_back(task);
+        true
+    });
+    let events: Arc<Mutex<Vec<zephium_core::ports::engine::EngineEvent>>> =
+        Arc::new(Mutex::new(Vec::new()));
+    let recorded = events.clone();
+    super::dispatch::install(
+        window.window_handle().unwrap().as_raw(),
+        temp.path().join("engine"),
+        dispatch.clone(),
+        zephium_core::ports::engine::UserContentGeneration::new(1).unwrap(),
+        zephium_core::ports::engine::UserContent::default(),
+        Arc::new(crate::NativeOpenAuthority {
+            retirement: Default::default(),
+            dispatch: dispatch.clone(),
+            fatal: Arc::new(|reason| panic!("{reason}")),
+        }),
+        Arc::new(move |event| recorded.lock().unwrap().push(event.event)),
+        Arc::new(|reason| panic!("{reason}")),
+    )
+    .unwrap();
+
+    println!("STAGE installed");
+    let profile = zephium_core::ids::ProfileId::generate();
+    let tab = zephium_core::ids::ItemId::from(1);
+    let target = format!("{origin}/clean");
+    let view_url = target.clone();
+    let live_event_token = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let view_event_token = live_event_token.clone();
+    engine_host(move |h| {
+        h.install_content_rules(
+            profile,
+            zephium_core::blocker::ContentPolicyGeneration::new(1).unwrap(),
+            zephium_core::blocker::ContentRules::allow_all(
+                zephium_core::blocker::ContentRuleDigest::from_bytes([0; 32]),
+            ),
+        );
+        h.create_view(
+            tab,
+            zephium_core::ports::engine::Partition::Persistent(profile),
+            &view_url,
+            zephium_core::geometry::Rect::new(0.0, 0.0, 600.0, 400.0),
+            view_event_token,
+        );
+    });
+    println!(
+        "STAGE create requested views={}",
+        engine_host(move |h| h.views.len())
+    );
+    let committed = wait_engine_host(
+        &tasks,
+        &mut || {
+            engine_host(move |h| {
+                h.views
+                    .get(&tab)
+                    .is_some_and(|view| view.navigation.committed_snapshot().is_some())
+            })
+        },
+        5,
+    );
+    if !committed {
+        let (views, nav_epoch) = engine_host(move |h| {
+            let epoch = h
+                .views
+                .get(&tab)
+                .and_then(|view| view.navigation.current_committed());
+            (h.views.len(), epoch)
+        });
+        println!(
+            "COMMIT_TIMEOUT views={} nav_epoch={:?} events={:#?}",
+            views,
+            nav_epoch,
+            *events.lock().unwrap()
+        );
+    }
+    assert!(
+        committed,
+        "native discard qualification: navigation did not commit"
+    );
+    println!("STAGE committed");
+    engine_host(move |h| {
+        h.hidden.insert(tab);
+        h.views[&tab].set_visible(false).unwrap();
+    });
+    let quiet_start = Instant::now();
+    wait_engine_host(
+        &tasks,
+        &mut || quiet_start.elapsed() >= Duration::from_millis(1500),
+        10,
+    );
+    println!("STAGE quiet");
+
+    let probe = zephium_core::ports::engine::DiscardProbeId(7);
+    engine_host(move |h| h.probe_discard_safety(tab, probe));
+    wait_engine_host(
+        &tasks,
+        &mut || {
+            events.lock().unwrap().iter().any(|event| {
+                matches!(event, zephium_core::ports::engine::EngineEvent::DiscardSafety { id, probe: event_probe, .. } if *id == tab && *event_probe == probe)
+            })
+        },
+        10,
+    );
+    println!("STAGE safety event received");
+    let can_discard = events
+        .lock()
+        .unwrap()
+        .iter()
+        .find_map(|event| match event {
+            zephium_core::ports::engine::EngineEvent::DiscardSafety {
+                id,
+                probe: event_probe,
+                can_discard,
+            } if *id == tab && *event_probe == probe => Some(*can_discard),
+            _ => None,
+        })
+        .unwrap();
+    println!("DISCARD_PROBE can_discard={can_discard}");
+    assert!(can_discard, "clean hidden view must pass discard safety");
+
+    let final_done = Arc::new(Mutex::new(None::<bool>));
+    let done = final_done.clone();
+    engine_host(move |h| {
+        h.finalize_discard(
+            tab,
+            probe,
+            Box::new(move |host: &mut super::EngineHost, allowed: bool| {
+                *done.lock().unwrap() = Some(allowed);
+                if allowed {
+                    host.close_for_discard(tab);
+                }
+            }),
+        );
+    });
+    wait_engine_host(&tasks, &mut || final_done.lock().unwrap().is_some(), 10);
+    println!("STAGE final probe completed");
+    let allowed = final_done.lock().unwrap().unwrap();
+    println!("DISCARD_FINAL allowed={allowed}");
+    assert!(allowed, "clean hidden view must pass final discard");
+    assert!(engine_host(move |h| !h.views.contains_key(&tab)));
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    super::dispatch::shutdown(Box::new(move |clean| {
+        let _ = tx.send(clean);
+    }));
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let clean = loop {
+        if let Ok(clean) = rx.try_recv() {
+            break clean;
+        }
+        if Instant::now() >= deadline {
+            break false;
+        }
+        pump_engine_host(&tasks);
+    };
+    super::dispatch::make_unavailable_for_test();
+    stop_server.store(true, std::sync::atomic::Ordering::Release);
+    let _ = server.join();
+    assert!(clean, "native host shutdown must prove cleanup");
+    println!("DISCARD_NATIVE_PASS url={target}");
+}

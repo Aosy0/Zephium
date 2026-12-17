@@ -402,6 +402,13 @@ fn windows_discarded_state(
     (state.bytes() <= MAX_WINDOWS_RESTORE_BYTES).then_some(state)
 }
 
+#[cfg(target_os = "windows")]
+fn decode_windows_eval_text(result: &str) -> Option<String> {
+    // WebView2 serializes ExecuteScript results as JSON, so a string reaches
+    // the callback wrapped in JSON quotes.
+    serde_json::from_str::<String>(result).ok()
+}
+
 /// Parses the tracker's primitive `mask` or `mask:left:top` report. A
 /// transient-activity mask arrives without the offset and is retried; anything
 /// else is uncertainty, never a partial restore.
@@ -575,11 +582,9 @@ impl EngineHost {
             let started = self.views.get(&id).is_some_and(|view| {
                 view.evaluate_script_with_callback(script, move |result| {
                     if let Some(state) = weak.upgrade() {
-                        queue_windows_final(
-                            state,
-                            renderer_report_allows_discard(&result),
-                            failure.clone(),
-                        );
+                        let safe = decode_windows_eval_text(&result)
+                            .is_some_and(|report| renderer_report_allows_discard(&report));
+                        queue_windows_final(state, safe, failure.clone());
                     }
                 })
                 .is_ok()
@@ -1472,7 +1477,10 @@ impl EngineHost {
         }) {
             return;
         }
-        let Some((mask, scroll)) = parse_windows_top_report(result) else {
+        let Some((mask, scroll)) = decode_windows_eval_text(result)
+            .as_deref()
+            .and_then(parse_windows_top_report)
+        else {
             self.complete_discard_probe(
                 id,
                 probe,
@@ -2515,6 +2523,22 @@ mod windows_restore_tests {
         assert_eq!(parse_windows_top_report("1:1e300:0"), None);
         assert_eq!(parse_windows_top_report("x:0:0"), None);
         assert_eq!(parse_windows_top_report("1:2:3:4"), None);
+    }
+
+    #[test]
+    fn windows_eval_text_decodes_json_strings_before_strict_parsing() {
+        let top = decode_windows_eval_text("\"1:12.5:-3\"").expect("WebView2 JSON string");
+        assert_eq!(
+            parse_windows_top_report(&top),
+            Some((1, Some((12.5, -3.0))))
+        );
+        let report = decode_windows_eval_text("\"1025:0:0\"").expect("WebView2 JSON string");
+        assert!(renderer_report_allows_discard(&report));
+        assert!(!renderer_report_allows_discard("\"1025:0:0\""));
+        let transient = decode_windows_eval_text("\"513\"").expect("WebView2 JSON string");
+        assert_eq!(parse_windows_top_report(&transient), Some((513, None)));
+        assert!(!renderer_report_allows_discard(&transient));
+        assert_eq!(decode_windows_eval_text("1"), None);
     }
 
     #[test]
